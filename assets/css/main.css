@@ -1,0 +1,396 @@
+  *{box-sizing:border-box} html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;overscroll-behavior-y:none;background:#0e0d0b;font-family:"Inter",system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color:#e8e2d4;-webkit-user-select:none;user-select:none}
+  /* Modern sans on EVERY UI element (some webviews fall back to a
+     typewriter-like default for controls if they don't inherit) */
+  #btnMenu,#menuDrop,#telemetry,.catPanel,#help,#gauge,#terrainBox,#perfBox,#touch,#errBox,#stuckBanner,button,select,input,textarea{font-family:"Inter",system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+  #telemetry,.catPanel,#help{letter-spacing:.01em}
+  #gauge,#terrainBox{letter-spacing:.02em}
+  #scene{position:fixed;inset:0;touch-action:none} canvas{display:block;touch-action:none}
+  .catPanel{overscroll-behavior:contain}
+  button,select{min-height:36px;font-family:inherit}
+  .plate{background:rgba(12,11,9,.78);border:1px solid rgba(232,226,212,.16);backdrop-filter:blur(6px);border-radius:6px}
+  /* × close button on every floating panel (created in 13-ui.js):
+     hides the panel; the ☰ dropdown reopens it. Panels are
+     position:fixed, so the absolute button anchors to the panel. */
+  .panelClose{position:absolute;top:5px;right:5px;width:24px;height:24px;min-height:24px;line-height:1;padding:0;display:flex;align-items:center;justify-content:center;background:rgba(42,37,29,.9);color:#f3ead2;border:1px solid rgba(232,226,212,.35);border-radius:4px;font-size:16px;font-weight:700;cursor:pointer;z-index:6}
+  .panelClose:hover,.panelClose:active{background:#8a4d16}
+  .catPanel h2,#telemetry h2{padding-right:28px}
+  #help{padding-right:34px}
+  #perfBox{padding-right:32px}
+  #terrainBox{padding-right:32px}
+  /* TOP BAR */
+  #topbar{position:fixed;top:8px;left:8px;right:8px;display:flex;gap:8px;align-items:flex-start;pointer-events:none;z-index:10}
+  #topbar>*{pointer-events:auto}
+  #titleBox{padding:8px 12px;max-width:340px}
+  #titleBox h1{font-size:15px;margin:0;letter-spacing:.04em;color:#f3ead2}
+  #titleBox p{font-size:11px;margin:4px 0 0;line-height:1.45;color:#bdb49e}
+  /* Esquina superior izquierda: Menú + pantalla completa, en una
+     fila fija con z-index 32 — por encima de paneles, HUD, pedales
+     y del canvas (cuyo arrastre de cámara solo escucha al propio
+     canvas): ambos botones reciben su toque siempre, también con
+     el coche en marcha y con otro dedo en un pedal. */
+  #topLeft{position:fixed;top:8px;left:8px;z-index:32;display:flex;gap:8px;align-items:flex-start}
+  #btnMenu{padding:9px 16px;font-size:14px;font-weight:700;color:#f3ead2;cursor:pointer;min-height:42px}
+  #btnMenu:active{background:#8a4d16}
+  /* Los TRES botones de icono de la esquina — pantalla completa,
+     cámara libre y reset — miden EXACTAMENTE lo mismo (42×42 acá,
+     36×36 en horizontal, ver las reglas landscape): mismo ancho,
+     mismo alto, flex:0 0 auto para que la fila nunca los deforme. */
+  #tFullscreen,#tNoclip,#tResetRepair{width:42px;height:42px;min-height:42px;padding:0;display:flex;flex:0 0 auto;align-items:center;justify-content:center;font-size:19px;line-height:1;color:#f3ead2;cursor:pointer;touch-action:none;-webkit-tap-highlight-color:transparent}
+  #tFullscreen:active,#tNoclip:active,#tResetRepair:active{background:#8a4d16}
+  #tFullscreen.on,#tNoclip.on{background:#8a4d16;border-color:#ffb454;color:#ffe9c4}
+  #terrainBox{position:fixed;top:140px;right:8px;padding:8px 12px;text-align:right;width:150px;z-index:10}
+  #terrainName{font-size:17px;font-weight:700;color:#ffb454}
+  #terrainSub{font-size:11px;color:#bdb49e;margin-top:2px}
+  #stuckBanner{display:none;position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:12;background:#7a1d12;color:#ffd9c9;font-size:12px;font-weight:700;padding:7px 12px;border-radius:4px;text-align:center;max-width:min(520px,92vw);box-shadow:0 2px 10px rgba(0,0,0,.45)}
+  /* LEFT TELEMETRY */
+  #telemetry{position:fixed;left:8px;top:60px;width:252px;padding:10px 12px;z-index:10;font-size:11px;line-height:1.5;max-height:calc(100dvh - 76px);overflow-y:auto;overscroll-behavior:contain}
+  #telemetry h2{font-size:11px;margin:0 0 6px;letter-spacing:.12em;color:#ffb454}
+  .wheelRow{display:grid;grid-template-columns:26px 1fr 1fr 1fr;gap:4px;padding:3px 0;border-top:1px solid rgba(232,226,212,.09)}
+  .wheelRow b{color:#f3ead2}
+  .bar{height:5px;background:rgba(255,255,255,.12);border-radius:2px;overflow:hidden;margin-top:1px}
+  .bar>i{display:block;height:100%;background:#ffb454}
+  .bar.slip>i{background:#ff5d3a}.bar.sink>i{background:#5ec8e6}.bar.susp>i{background:#9ed07a}
+  .kv{display:flex;justify-content:space-between;color:#bdb49e}.kv b{color:#f3ead2}
+  /* RIGHT CONTROLS — one panel per parameter category (Vehículo,
+     Neumático, Tracción, Diferenciales, Caja, Controles). Only
+     Vehículo and Controles start visible (plus Rendimiento, abajo);
+     the rest open from the ☰ menu. Visible ones are stacked by the
+     UI script; every one is draggable by its title and closable
+     with the × in its top-right corner. */
+  .catPanel{position:fixed;right:8px;top:228px;width:228px;padding:10px 12px;z-index:10;font-size:12px;max-height:calc(100dvh - 20px);overflow-y:auto}
+  .catPanel h2{font-size:11px;margin:0 0 8px;letter-spacing:.12em;color:#ffb454}
+  .catPanel label{display:block;margin:7px 0 3px;color:#bdb49e;font-size:11px}
+  .catPanel select{width:100%;background:#1d1a15;color:#f3ead2;border:1px solid rgba(232,226,212,.25);border-radius:4px;padding:4px 6px}
+  /* Dragging: panels are grabbed by their title/grip (mouse + touch) */
+  .dragHandle{cursor:grab;touch-action:none}
+  .dragHandle:active{cursor:grabbing}
+  .dragging{z-index:31!important;box-shadow:0 8px 28px rgba(0,0,0,.55)}
+  #helpGrip{font-size:10px;letter-spacing:.12em;color:#ffb454;margin-bottom:5px;font-weight:700}
+  .togRow{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+  .tog{flex:1 1 46%;background:#1d1a15;color:#bdb49e;border:1px solid rgba(232,226,212,.22);border-radius:4px;padding:6px 4px;font-size:11px;cursor:pointer;min-height:38px}
+  .tog.on{background:#8a4d16;color:#ffe9c4;border-color:#ffb454}
+  .actBtn{width:100%;margin-top:8px;background:#2a251d;color:#f3ead2;border:1px solid rgba(232,226,212,.25);border-radius:4px;padding:7px;cursor:pointer;font-size:12px}
+  .actBtn:active{background:#8a4d16}
+  /* MENU DROPDOWN (desplegable del botón Menú) */
+  #menuDrop{position:fixed;top:58px;left:8px;z-index:13;padding:6px;display:none;min-width:224px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 66px);overflow-y:auto;overscroll-behavior:contain}
+  #menuDrop.open{display:block}
+  #menuDrop button{display:flex;justify-content:space-between;align-items:center;gap:14px;width:100%;background:transparent;color:#e8e2d4;border:0;border-radius:4px;padding:9px 10px;font-size:13px;cursor:pointer;text-align:left}
+  #menuDrop button:hover,#menuDrop button:active{background:#8a4d16}
+  #menuDrop a{display:flex;justify-content:space-between;align-items:center;gap:14px;width:100%;color:#e8e2d4;border-radius:4px;padding:9px 10px;font-size:13px;text-decoration:none}
+  #menuDrop a:hover,#menuDrop a:active{background:#8a4d16}
+  #menuDrop a .st{font-size:11px;color:#ffb454}
+  #menuDrop button .st{font-size:11px;color:#ffb454}
+  /* Sección Rendimiento · gráficos del menú: presets Bajo/Medio/
+     Alto/Ultra (data-gfx, cableados en 13-ui). El activo queda
+     resaltado fijo, además de su marca ● activo. */
+  #menuDrop .menuSection{margin-top:5px;padding:7px 10px 3px;border-top:1px solid rgba(232,226,212,.14);font-size:10px;font-weight:700;letter-spacing:.12em;color:#ffb454;text-transform:uppercase}
+  #menuDrop button.gfxOn{background:rgba(138,77,22,.55)}
+  /* PERF (FPS + renderer stats, rincón inferior derecho) */
+  #perfBox{position:fixed;right:8px;bottom:8px;z-index:10;padding:6px 10px;font-size:11px;line-height:1.5;color:#bdb49e;font-variant-numeric:tabular-nums;white-space:nowrap}
+  #perfBox b{color:#f3ead2}
+  /* (Panel dragging is generic now — see .dragHandle above and
+     makeDraggable in the UI script: every panel moves.) */
+  #gaugeShift{display:flex;gap:5px;justify-content:flex-end;margin-top:5px}
+  #gaugeShift button{background:#2a251d;color:#f3ead2;border:1px solid rgba(232,226,212,.25);border-radius:4px;padding:2px 9px;cursor:pointer;font-size:12px;min-height:26px}
+  #gaugeShift button:active{background:#8a4d16}
+  #modeLine{font-size:9.5px;color:#8f8672;margin-top:3px;white-space:nowrap}
+  /* GAUGE */
+  /* Minimalist speedometer: fixed compact width at the top right — it can
+     never grow, stretch or cover the screen, whatever text it shows. */
+  #gauge{position:fixed;top:8px;right:8px;width:150px;max-width:150px;padding:8px 10px;z-index:11;text-align:right;overflow:hidden}
+  #speed{font-size:26px;font-weight:700;line-height:1;color:#f3ead2;font-variant-numeric:tabular-nums;white-space:nowrap}
+  #speed small{font-size:11px;color:#bdb49e}
+  #rpmBar{height:6px;background:rgba(255,255,255,.12);border-radius:3px;overflow:hidden;margin:6px 0 3px}
+  #rpmFill{height:100%;width:0%;background:linear-gradient(90deg,#9ed07a 55%,#ffb454 78%,#ff5d3a)}
+  #gearLine{font-size:11px;color:#bdb49e;white-space:nowrap}#gearLine b{color:#ffb454;font-size:13px}
+  #waterLine{font-size:10px;color:#5ec8e6;margin-top:3px;display:none}
+  #driftLine{font-size:10px;color:#ffb347;margin-top:3px;display:none}
+  #slowmoLine{font-size:10px;color:#9ed07a;margin-top:3px;display:none;white-space:nowrap}
+  #timeLine{font-size:10px;color:#ffb454;margin-top:3px;display:none;white-space:nowrap}
+  /* El estado de tiempo del velocímetro lleva el icono de pausa
+     DIBUJADO (SVG inline en index.html, como los demás botones):
+     nada de emoji ⏸, que cada sistema renderiza distinto (en la
+     captura del usuario salía como un cuadrado naranja). El texto
+     dinámico vive en #timeLineTxt para que syncTimeUI no borre
+     el SVG al actualizarlo. */
+  #timeLine svg.ic{width:11px;height:11px;vertical-align:-1px;margin-right:4px}
+  /* Botón de la botonera desactivado (⏩ Avanzar en el presente:
+     no hay pasado hacia adelante que reproducir) */
+  #touchQuick .quickBtn.dis{opacity:.35}
+  #panelTime .tog.dis{opacity:.4}
+  /* SLOW MOTION panel: own spot on the left (telemetry lives there
+     too but starts hidden); draggable by its title like the rest. */
+  #panelSlowmo{left:8px;right:auto;top:64px;z-index:11}
+  #panelSlowmo input[type=range]{width:100%;accent-color:#ffb454;margin:4px 0 2px;min-height:28px;cursor:pointer}
+  .slowmoPresets{display:flex;gap:5px;margin-top:6px}
+  .slowmoPresets .tog{flex:1 1 0;padding:5px 2px;min-height:32px}
+  /* BOTTOM LEFT HELP */
+  #help{position:fixed;left:8px;bottom:8px;padding:8px 12px;z-index:10;font-size:11px;color:#bdb49e;line-height:1.55;max-width:300px;max-height:calc(100dvh - 120px);overflow-y:auto;overscroll-behavior:contain}
+  #help b{color:#f3ead2}
+  /* TOUCH */
+  #touch{position:fixed;bottom:86px;left:0;right:0;display:none;justify-content:space-between;padding:0 14px;z-index:11;pointer-events:none}
+  #touch .grp{display:flex;gap:10px;pointer-events:auto}
+  .tbtn{width:64px;height:64px;border-radius:50%;background:rgba(20,18,14,.72);border:1px solid rgba(232,226,212,.3);color:#f3ead2;font-size:20px;display:flex;align-items:center;justify-content:center;touch-action:none}
+  .tbtn:active,.tbtn.held{background:#8a4d16}
+  .tbtn.pedal{width:72px;height:72px;font-size:11px;font-weight:700}
+  /* Freno de mano: icono de PALANCA (SVG inline en index.html: base,
+     funda, brazo inclinado, empuñadura y botón de desbloqueo ámbar) */
+  #tHand{position:absolute;left:20px;bottom:84px;width:58px;height:58px;pointer-events:auto}
+  #tHand svg{width:34px;height:34px;display:block;pointer-events:none}
+  @media (pointer:coarse){#touch{display:flex}}
+  /* TOUCH QUICK ACTIONS — acceso directo de la botonera móvil: el
+     botón de TIEMPO (⏳) que despliega
+     los controles de la grabadora y la cámara lenta cíclica. (El
+     ↺ de restaurar posición+reparar vive en la esquina superior
+     izquierda, junto a pantalla completa y la cámara noclip, para
+     no estorbar la órbita de tiempo.) Barra
+     propia centrada sobre la fila de pedales en vertical (nunca
+     compite por el ancho con la dirección y los pedales); en
+     horizontal baja al centro inferior, entre ambos grupos. Solo
+     puntero grueso, como #touch. PRESIONABLES MANEJANDO: z-index
+     32 (sobre pedales z-11, HUD y paneles), el contenedor no
+     captura toques (pointer-events:none; solo los botones, auto)
+     y el arrastre de cámara escucha solo al canvas, así que un
+     toque en estos botones nunca orbita la cámara ni queda tapado;
+     con multitáctil responden aunque otro dedo siga en un pedal. */
+  #touchQuick{position:fixed;left:50%;transform:translateX(-50%);bottom:168px;display:none;gap:12px;z-index:32;pointer-events:none}
+  #touchQuick .quickBtn{pointer-events:auto;width:56px;height:56px;min-height:56px;border-radius:50%;padding:0;font-family:inherit;font-size:23px;line-height:1;cursor:pointer;touch-action:none;-webkit-tap-highlight-color:transparent}
+  #touchQuick .quickBtn:active{transform:scale(.93)}
+  #touchQuick .quickBtn.on{background:#8a4d16;border-color:#ffb454;color:#ffe9c4}
+  /* ICONOS SVG de los botones (reloj de arena, rebobinar, pausa,
+     play, avanzar, pantalla completa, cámara, restaurar, llave,
+     altavoz): dibujados en línea/relleno con currentColor, se ven
+     IGUAL en cualquier dispositivo — nada depende del render de
+     emojis del sistema. Los botones de solo icono los centran;
+     en los botones con texto el icono va delante de la etiqueta
+     (.lbl, que es lo único que el JS actualiza: un textContent
+     sobre el botón borraría el SVG). */
+  button svg.ic{width:17px;height:17px;flex:none;vertical-align:-3px}
+  .actBtn svg.ic,.tog svg.ic{margin-right:6px}
+  #tFullscreen svg.ic,#tNoclip svg.ic,#tResetRepair svg.ic{width:22px;height:22px;vertical-align:0}
+  #touchQuick .quickBtn svg.ic{width:26px;height:26px;vertical-align:0}
+  /* Pausa/Play: cada botón lleva AMBOS iconos; la clase .on
+     (pausado, la pone syncTimeUI) muestra play y oculta pausa. */
+  #tPause .ic-play,#btnTimePause .ic-play{display:none}
+  #tPause.on .ic-play{display:block}
+  #btnTimePause.on .ic-play{display:inline-block}
+  #tPause.on .ic-pause,#btnTimePause.on .ic-pause{display:none}
+  /* Sonido: la clase .muted (syncMuteBtn) cambia altavoz por
+     altavoz tachado. */
+  #btnMute .ic-vol-off{display:none}
+  #btnMute.muted .ic-vol-off{display:inline-block}
+  #btnMute.muted .ic-vol{display:none}
+  /* DESPLIEGUE DE TIEMPO (#timeCluster): ORBITA alrededor del
+     botón de tiempo (#tTime, reloj de arena). Al presionarlo,
+     rebobinar · pausa/play · avanzar · cámara lenta APARECEN EN
+     ARCO alrededor del reloj, con animación, y al presionarlo de
+     nuevo se pliegan hacia él. POR QUÉ ANTES PISABA TODO: la fila
+     se desplegaba EN LÍNEA dentro de la barra centrada — desplegada
+     medía ~396 px, ocupaba la banda bottom:168–224 px (la misma
+     del freno de mano, #tHand en left:20 px / bottom ≈170–228 px)
+     y empujaba el ↺ contra la palanca, tapándola con z-index 32.
+     AHORA la barra NUNCA crece: plegada mide 56 px (solo el reloj,
+     centrado, lejos de la palanca; el ↺ subió a la esquina
+     superior) y los cuatro controles viven
+     en un contenedor-punto (0×0) anclado EXACTAMENTE al centro del
+     reloj (right:28/bottom:28 de la barra = su centro), cada uno
+     posicionado en absoluto y desplazado por transform sobre un
+     arco de radio 96 px en el semicírculo superior (142° · 106° ·
+     70° · 34°): la zona libre sobre la botonera. ÓRBITA CERRADA
+     (ronda de la captura 6:19 PM): el arco anterior, de radio
+     118 px, dejaba los satélites demasiado abiertos — el play
+     caía SOBRE el coche y el avance y el 1× se iban a la derecha,
+     tapando el centro de la vista —; ahora el arco es más compacto
+     y pegado al reloj (la cúspide baja de 145 a 120 px sobre su
+     centro y el alcance izquierdo de 130 a 104 px) y los satélites
+     quedan agrupados justo encima de la botonera. Verificado por
+     geometría en vertical (≥360 px de ancho): los centros vecinos
+     distan ~59 px (los botones miden 56: no se tocan),
+     el de las 34° (cámara lenta) no sale de la
+     pantalla ni en 320 px, y ninguno baja a las bandas de la
+     palanca (x ≤ 78), las direccionales (bottom ≤ 150) ni los
+     pedales. En horizontal el arco usa radio 86 px y botones de
+     50 px sobre el centro del reloj de esa disposición, con las
+     mismas separaciones. Cerrado: los satélites están sobre el
+     reloj, encogidos y transparentes. Abierto (.timeOpen en
+     #touchQuick, la pone 13-ui): cada uno vuela a su órbita con
+     rebote suave y retardo en onda — primero el de las 34° y al
+     final rebobinar —; al plegar, vuelven al reloj y desaparecen. La cámara lenta muestra TEXTO (la
+     velocidad activa: 1× / 0,50× / 0,25×), por eso su fuente es
+     menor y tabular. */
+  #timeCluster{position:absolute;right:28px;bottom:28px;width:0;height:0;pointer-events:none}
+  #timeCluster .tcBtn{position:absolute;left:0;top:0;margin:-28px 0 0 -28px;pointer-events:none;opacity:0;visibility:hidden;transform:translate(0,0) scale(.45);transition:opacity .16s ease,transform .22s ease,visibility 0s linear .22s}
+  #touchQuick.timeOpen #timeCluster .tcBtn{opacity:1;visibility:visible;transition:opacity .2s ease,transform .36s cubic-bezier(.34,1.45,.64,1),visibility 0s}
+  /* CAPTURA DE TOQUES DE LA ÓRBITA (corrección raíz del
+     «rebobinar / avanzar no responde»): los satélites capturan
+     toques SIEMPRE que la órbita está abierta (.timeOpen), sin
+     depender de ningún temporizador ni clase diferida. La
+     versión anterior los armaba con una clase .timeArmed que un
+     setTimeout de 400 ms agregaba tras abrir: con el hilo
+     principal cargado (el juego corre a ~30 FPS en el teléfono)
+     ese temporizador se postergaba o el usuario cerraba y reabría
+     antes de que llegara, y los botones quedaban VISIBLES pero
+     muertos — pointer-events:none para siempre — que es justo
+     lo reportado. El problema original que ese armado diferido
+     intentaba resolver — el segundo toque de un DOBLE TOQUE
+     sobre el reloj caía sobre los satélites aún apilados sobre
+     su centro durante el vuelo de despliegue — se resuelve acá
+     por GEOMETRÍA y orden de pintado, no por tiempo: el botón de
+     arena (#tTime) lleva position:relative y z-index:3, por
+     encima de los satélites, así que mientras se solapan (el
+     vuelo, cuando los satélites aún cubren el centro del reloj)
+     el toque en esa zona es del reloj; cuando cada satélite
+     llega a su órbita ya no solapa al reloj (el más cercano
+     queda a ~96 px del centro, con botones de 56 px) y recibe
+     sus toques al instante, sin ventana muerta. Cerrada la
+     órbita rige la regla base de .tcBtn: sin captura, como
+     siempre. */
+  #touchQuick.timeOpen #timeCluster .tcBtn{pointer-events:auto}
+  #touchQuick #tTime{position:relative;z-index:3}
+  #touchQuick.timeOpen #timeCluster .tcBtn:nth-child(1){transform:translate(-76px,-59px) scale(1);transition-delay:.15s,.15s,0s}
+  #touchQuick.timeOpen #timeCluster .tcBtn:nth-child(2){transform:translate(-26px,-92px) scale(1);transition-delay:.1s,.1s,0s}
+  #touchQuick.timeOpen #timeCluster .tcBtn:nth-child(3){transform:translate(33px,-90px) scale(1);transition-delay:.05s,.05s,0s}
+  #touchQuick.timeOpen #timeCluster .tcBtn:nth-child(4){transform:translate(80px,-54px) scale(1);transition-delay:0s,0s,0s}
+  #timeCluster #tSlowmo{font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.01em}
+  /* ARENA del reloj de arena (#tTime): los polígonos .hgSand los
+     recalcula updateHourglass (15-time) con el presupuesto de
+     retroceso vivo (máx. 10 s): la arena de arriba se vacía a
+     medida que se retrocede y la de abajo se llena con lo
+     retrocedido; al avanzar (o al reanudar en vivo) el proceso se
+     invierte. Sin presupuesto (.hgEmpty, reloj vacío): borde de
+     aviso en el botón — la regresión ya no puede seguir. */
+  #tTime .hgSand{fill:#ffb454;stroke:none}
+  /* El panel TIEMPO · GRABADORA lleva el MISMO reloj de arena en su
+     título (polígonos hgSandTopP/hgSandBotP, que updateHourglass en
+     15-time mueve a la par de los del botón móvil): arena ámbar e
+     icono al tamaño del título del panel. */
+  #panelTime .hgSand{fill:#ffb454;stroke:none}
+  #panelTime h2 svg.ic{width:15px;height:15px;vertical-align:-2px;margin-right:6px}
+  #touchQuick #tTime.hgEmpty{border-color:rgba(255,110,70,.9);color:#ffb59d}
+  @media (prefers-reduced-motion:reduce){#timeCluster .tcBtn{transition:none}}
+  @media (pointer:coarse){#touchQuick{display:flex}}
+  @media (max-width:760px){
+    #titleBox p{display:none}#titleBox{max-width:180px}
+    #telemetry{top:58px;width:min(236px,calc(100vw - 16px));max-height:calc(100dvh - 250px);overflow-y:auto;overscroll-behavior:contain}
+    /* Help on phones: anchored BELOW the terrain box and ABOVE the
+       touch pedals, full width, internally scrollable — it can never
+       grow past the top of the screen or cover the Menú button and
+       the speedometer again. */
+    #help{top:184px;bottom:auto;left:8px;right:8px;max-width:none;max-height:max(130px,calc(100dvh - 360px));overflow-y:auto}
+    .catPanel{width:196px;padding:8px 9px;font-size:11px}
+    .catPanel select{font-size:11px}
+    .catPanel h2{margin-bottom:4px}.catPanel label{margin:4px 0 2px}
+    .catPanel .tog{min-height:34px;padding:4px 2px;font-size:10px}
+    .catPanel .actBtn{margin-top:5px;padding:5px;font-size:11px;min-height:34px}
+    #gauge{width:132px;max-width:132px;padding:7px 9px}#speed{font-size:22px}
+    #gearLine{font-size:10px}#gearLine b{font-size:12px}
+    #terrainBox{top:126px;width:132px;padding:7px 9px}#terrainName{font-size:14px}#terrainSub{font-size:10px}
+    #stuckBanner{top:196px;bottom:auto;font-size:11px;padding:6px 9px}
+    #perfBox{font-size:10px;padding:5px 7px;max-width:calc(100vw - 16px)}
+  }
+  #errBox{position:fixed;inset:auto 8px 8px 8px;z-index:50;display:none;background:#7a1d12;color:#fff;padding:10px 12px;border-radius:6px;font-size:12px;white-space:pre-wrap}
+  /* ===== MODO HORIZONTAL (landscape) =====
+     La clase .landscape la pone y la saca 13-ui.js al detectar el
+     giro (matchMedia '(orientation: landscape)' + screen.orientation
+     + orientationchange + resize de respaldo; SOLO en puntero grueso
+     o pantallas bajas, para no alterar el escritorio ancho). Sin
+     bloqueo de orientación: el modo detecta y adapta, no fuerza.
+     Objetivo: en pantalla ancha y baja (~320–430 px de alto) nada
+     tapa el centro de la vista ni se solapa — HUD compacto en la
+     fila superior, pedales pegados a las esquinas inferiores,
+     accesos directos al centro inferior y paneles en columnas
+     laterales con scroll interno y altura acotada al viewport.
+     Al volver a vertical la clase se quita y rige el layout base. */
+  body.landscape #topLeft{top:6px;left:6px}
+  body.landscape #btnMenu{padding:6px 12px;min-height:36px;font-size:13px}
+  body.landscape #tFullscreen,body.landscape #tNoclip,body.landscape #tResetRepair{width:36px;height:36px;min-height:36px;font-size:16px}
+  body.landscape #menuDrop{top:48px;left:6px;min-width:210px;max-height:calc(100dvh - 54px)}
+  body.landscape #menuDrop button{padding:7px 9px;font-size:12.5px}
+  body.landscape #gauge{top:6px;right:6px;width:138px;max-width:138px;padding:6px 9px}
+  body.landscape #speed{font-size:21px}
+  body.landscape #rpmBar{margin:4px 0 2px}
+  body.landscape #gaugeShift button{min-height:22px}
+  body.landscape #terrainBox{top:118px;right:6px;width:138px;padding:6px 9px}
+  body.landscape #terrainName{font-size:14px}
+  body.landscape #terrainSub{font-size:10px}
+  body.landscape #perfBox{left:118px;right:auto;top:6px;bottom:auto;font-size:10px;padding:4px 8px;max-width:calc(100vw - 270px);overflow:hidden;text-overflow:ellipsis}
+  body.landscape #telemetry{top:48px;left:6px;width:226px;max-height:calc(100dvh - 116px);font-size:10.5px}
+  body.landscape #panelSlowmo{left:6px;top:48px}
+  body.landscape .catPanel{width:200px;padding:8px 9px;font-size:11px;max-height:calc(100dvh - 58px)}
+  body.landscape .catPanel .tog{min-height:34px;padding:4px 2px;font-size:10px}
+  body.landscape .catPanel .actBtn{margin-top:5px;padding:5px;font-size:11px;min-height:34px}
+  body.landscape #help{left:6px;right:auto;bottom:76px;top:auto;max-width:min(400px,44vw);max-height:calc(100dvh - 140px);font-size:10.5px}
+  body.landscape #stuckBanner{top:auto;bottom:74px;font-size:11px;padding:6px 9px}
+  body.landscape #touch{bottom:10px;padding:0 10px}
+  body.landscape #touch .tbtn{width:56px;height:56px;font-size:18px}
+  body.landscape #touch .tbtn.pedal{width:64px;height:64px;font-size:10px}
+  body.landscape #tHand{left:12px;bottom:72px;width:52px;height:52px}
+  body.landscape #tHand svg{width:30px;height:30px}
+  body.landscape #touchQuick{bottom:10px}
+  body.landscape #touchQuick .quickBtn{width:50px;height:50px;min-height:50px;font-size:20px}
+  /* En horizontal la ÓRBITA se ancla al centro del reloj de esa
+     disposición (botones de 50 px: right/bottom 25) y usa radio
+     86 px con los mismos ángulos (la órbita cerrada de la ronda
+     de la captura): los satélites quedan sobre la botonera, lejos
+     de la palanca (esquina inferior izquierda), del ↺ vecino y de
+     los pedales de las esquinas. */
+  body.landscape #timeCluster{right:25px;bottom:25px}
+  body.landscape #timeCluster .tcBtn{margin:-25px 0 0 -25px}
+  body.landscape #touchQuick.timeOpen #timeCluster .tcBtn:nth-child(1){transform:translate(-68px,-53px) scale(1)}
+  body.landscape #touchQuick.timeOpen #timeCluster .tcBtn:nth-child(2){transform:translate(-24px,-83px) scale(1)}
+  body.landscape #touchQuick.timeOpen #timeCluster .tcBtn:nth-child(3){transform:translate(29px,-81px) scale(1)}
+  body.landscape #touchQuick.timeOpen #timeCluster .tcBtn:nth-child(4){transform:translate(71px,-48px) scale(1)}
+  body.landscape #errBox{inset:auto 8px 74px 8px}
+  /* ===== CÁMARA NOCLIP: INTERFAZ OCULTA + PAD DIGITAL =====
+     Con el vuelo libre activo (clase .noclip-on en el body, la
+     pone syncNoclipUI en 13-ui), TODOS los botones y paneles de
+     la interfaz se ocultan — menú, pantalla completa, velocímetro,
+     terreno, telemetría, paneles, ayuda, rendimiento, pedales,
+     botonera rápida y aviso de atascado — y el escenario queda
+     limpio para explorar. El ocultado es SOLO con esta clase y
+     con !important (gana a los display inline de los paneles sin
+     tocarlos): al salir del noclip la clase se va y cada elemento
+     vuelve EXACTAMENTE como estaba. Lo único que queda visible
+     es el botón de noclip (#tNoclip, ámbar por su clase .on) para
+     poder salir, el joystick de vuelo y los errores (#errBox). */
+  body.noclip-on #btnMenu,body.noclip-on #tFullscreen,body.noclip-on #tResetRepair,body.noclip-on #menuDrop,
+  body.noclip-on #gauge,body.noclip-on #terrainBox,body.noclip-on #telemetry,
+  body.noclip-on .catPanel,body.noclip-on #help,body.noclip-on #perfBox,
+  body.noclip-on #touch,body.noclip-on #touchQuick,body.noclip-on #stuckBanner{display:none!important}
+  /* PAD de vuelo (#ncPad en index.html): JOYSTICK ANALÓGICO abajo
+     a la izquierda — el pulgar desplaza el thumb y la cámara se
+     mueve en esa dirección con velocidad proporcional al
+     desplazamiento — y la pareja subir/bajar abajo a la derecha. El contenedor cubre la
+     pantalla pero NO captura toques (pointer-events:none; solo
+     los botones, auto): el resto del escenario sigue recibiendo
+     el dedo de MIRAR del canvas, a la vez que el dedo del pad —
+     multitáctil simultáneo, cada botón con su captura (bindTouch
+     en 12-input) y su estado .held visible. */
+  #ncPad{display:none}
+  body.noclip-on #ncPad{display:block;position:fixed;inset:0;z-index:33;pointer-events:none}
+  /* JOYSTICK ANALÓGICO de vuelo: base circular abajo a la izquierda
+     y thumb que sigue al pulgar (transform desde 12-input). El
+     desplazamiento es un vector continuo: dirección = ángulo del
+     pulgar, velocidad = distancia al centro — nada de direcciones
+     discretas. La base captura su puntero (pointer-events:auto);
+     el thumb y el anillo son solo dibujo (pointer-events:none). */
+  .ncJoy{position:absolute;left:18px;bottom:18px;width:136px;height:136px;border-radius:50%;background:rgba(20,18,14,.62);border:2px solid rgba(255,180,84,.55);box-shadow:0 4px 18px rgba(0,0,0,.5);pointer-events:auto;touch-action:none;-webkit-tap-highlight-color:transparent;cursor:pointer}
+  .ncJoyRing{position:absolute;inset:20px;border-radius:50%;border:1px dashed rgba(232,226,212,.35);pointer-events:none}
+  .ncJoyThumb{position:absolute;left:50%;top:50%;width:58px;height:58px;margin:-29px 0 0 -29px;border-radius:50%;background:rgba(138,77,22,.9);border:2px solid rgba(255,233,196,.75);box-shadow:0 2px 10px rgba(0,0,0,.5);pointer-events:none}
+  .ncJoyThumb::after{content:'';position:absolute;left:50%;top:50%;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;background:#ffb454}
+  .ncJoy.held .ncJoyThumb{border-color:#ffb454;background:#8a4d16}
+  .ncVert{position:absolute;right:14px;bottom:14px;display:flex;flex-direction:column;gap:8px}
+  .ncBtn{pointer-events:auto;width:60px;height:60px;min-height:60px;border-radius:50%;background:rgba(20,18,14,.72);border:1px solid rgba(232,226,212,.3);color:#f3ead2;display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer;touch-action:none;-webkit-tap-highlight-color:transparent;font-family:inherit}
+  .ncVert .ncBtn{width:56px;height:56px;min-height:56px}
+  .ncBtn svg.ic{width:28px;height:28px;vertical-align:0}
+  .ncBtn.held,.ncBtn:active{background:#8a4d16;border-color:#ffb454;color:#ffe9c4}
+  .ncHint{position:absolute;top:8px;left:50%;transform:translateX(-50%);max-width:62vw;text-align:center;font-size:10.5px;line-height:1.4;color:#bdb49e;background:rgba(12,11,9,.55);padding:5px 10px;border-radius:4px;pointer-events:none}
+  body.landscape .ncJoy{left:12px;bottom:12px;width:118px;height:118px}
+  body.landscape .ncJoyThumb{width:52px;height:52px;margin:-26px 0 0 -26px}
+  body.landscape .ncBtn{width:52px;height:52px;min-height:52px}
+  body.landscape .ncVert{right:10px;bottom:10px}
+  body.landscape .ncVert .ncBtn{width:48px;height:48px;min-height:48px}
+
+/* Evita recomponer el desenfoque del HUD sobre el lienzo en perfiles economicos. */
+html[data-graphics="bajo"] .plate,html[data-graphics="medio"] .plate{backdrop-filter:none;background:rgba(12,11,9,.9)}
+#perfCost{display:block;white-space:normal;font-size:.92em}
