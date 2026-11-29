@@ -212,18 +212,31 @@ function frameUnderbody(){
   const group=new THREE.Group();group.userData.chassis=true;
   vehMesh.grp.updateMatrixWorld(true);
   const inv=vehMesh.grp.matrixWorld.clone().invert(),mats=new Map();
+  const M=new THREE.Matrix4(),p=V3(),c=new THREE.Color();
   const parts=vehMesh.chassis.userData.parts;
   const moving=new Set([parts.arms,parts.shocks,parts.coils,parts.shafts,parts.axleT,parts.diffs,parts.extra.tie,parts.extra.panhard].flat(3).filter(Boolean));
   const originals=new Map();
   vehMesh.chassis.traverse(m=>{
     if(!m.isMesh||!m.visible)return;
     originals.set(m,m.visible);
-    const M=inv.clone().multiply(m.matrixWorld);
-    let g=m.geometry.index?m.geometry.toNonIndexed():m.geometry.clone();g.applyMatrix4(M);
-    if(g.attributes.position.count<100&&!moving.has(m)){
-      const refined=subdivide(g,0.30);g.dispose();g=refined;
+    M.multiplyMatrices(inv,m.matrixWorld);
+    const geom=m.geometry,src=geom.attributes.position,index=geom.index;
+    const count=index?.count??src.count,isMoving=moving.has(m);
+    const positions=new Float32Array(count*3);
+    let colors=geom.attributes.color?new Float32Array(count*3):null;
+    for(let i=0;i<count;i++){
+      const j=index?index.getX(i):i;
+      p.fromBufferAttribute(src,j).applyMatrix4(M).toArray(positions,i*3);
+      if(colors)c.fromBufferAttribute(geom.attributes.color,j).toArray(colors,i*3);
     }
-    const pos=g.attributes.position;
+    let vertices=positions;
+    if(count<100&&!isMoving){
+      const g=new THREE.BufferGeometry();
+      g.setAttribute('position',new THREE.BufferAttribute(vertices,3));
+      if(colors)g.setAttribute('color',new THREE.BufferAttribute(colors,3));
+      const refined=subdivide(g,0.30,false);
+      vertices=refined.attributes.position.array;colors=refined.attributes.color?.array;
+    }
     /* Si la malla original se tiñe por colores de vértice (el piso),
        la copia pierde ese atributo (vertexColors=false abajo): se
        hornea el color MEDIO de los vértices en el color del material
@@ -231,25 +244,28 @@ function frameUnderbody(){
        el negro del carbono; sin esto, al doblarse el bastidor su
        piso plano se veía blanco. */
     let avg=null;
-    const colAttr=g.attributes.color;
-    if(colAttr&&colAttr.count){ avg=new THREE.Color(0,0,0); const c=new THREE.Color();
-      for(let i=0;i<colAttr.count;i++){ c.fromBufferAttribute(colAttr,i); avg.r+=c.r; avg.g+=c.g; avg.b+=c.b; }
-      avg.r/=colAttr.count; avg.g/=colAttr.count; avg.b/=colAttr.count; }
-    // Reunir las caras por material reduce el coste de dibujo de los bajos.
-    for(let i=0;i<pos.count;i+=3){
-      const mat=Array.isArray(m.material)?m.material[0]:m.material;
-      const key=moving.has(m)?m:mat;
-      let batch=mats.get(key);if(!batch){batch={verts:[],mat,moving:moving.has(m),avg};mats.set(key,batch);}
-      const verts=batch.verts;
-      for(let j=i;j<i+3;j++)verts.push(pos.getX(j),pos.getY(j),pos.getZ(j));
+    if(colors?.length){
+      avg=new THREE.Color(0,0,0);
+      for(let i=0;i<colors.length;i+=3){avg.r+=colors[i];avg.g+=colors[i+1];avg.b+=colors[i+2];}
+      const n=colors.length/3;avg.r/=n;avg.g/=n;avg.b/=n;
     }
-    g.dispose();
+    // Reunir las caras por material reduce el coste de dibujo de los bajos.
+    const mat=Array.isArray(m.material)?m.material[0]:m.material;
+    const key=isMoving?m:mat;
+    let batch=mats.get(key);
+    if(!batch){batch={chunks:[],length:0,mat,moving:isMoving,avg};mats.set(key,batch);}
+    batch.chunks.push(vertices);batch.length+=vertices.length;
   });
-  for(const {mat:material,verts:vertices,moving,avg} of mats.values()){
-    const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+  for(const {mat:material,chunks,length,moving,avg} of mats.values()){
+    const vertices=new Float32Array(length);
+    let offset=0;
+    for(const chunk of chunks){vertices.set(chunk,offset);offset+=chunk.length;}
+    const geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.BufferAttribute(vertices.slice(),3));
+    geo.setAttribute('normal',new THREE.BufferAttribute(new Float32Array(length),3));
     const mesh=new THREE.Mesh(geo,material.clone());mesh.material.vertexColors=false;
     if(material.vertexColors&&avg)mesh.material.color.multiply(avg); // tono medio horneado (ver arriba)
-    mesh.userData.moving=moving;mesh.userData.frameBase=Float32Array.from(vertices);group.add(mesh);
+    mesh.userData.moving=moving;mesh.userData.frameBase=vertices;group.add(mesh);
   }
   vehMesh.grp.add(group);return vehMesh.frameCopy={group,source:vehMesh.chassis,state:null,moving,originals};
 }
@@ -321,6 +337,10 @@ function displayShape(mesh,under,motion,f,toCar,fromCar){
   const target=mesh.geometry,base=under?mesh.userData.frameBase:mesh.userData.crush;
   if(!base)return;
   let rec=renderShapes.get(mesh);
+  const version=under?dentVersion:mesh.userData.damageVersion;
+  const rebuild=rec?.target!==target||rec.motion!==motion||rec.version!==version;
+  const marks=rebuild&&!under?meshDents(mesh,motion.marks,toCar):null;
+  if(marks&&!mesh.userData.damageActive&&!marks.length&&!motion.frame)return;
   if(!rec||rec.target!==target){
     const geo=new THREE.BufferGeometry();
     for(const [k,v] of Object.entries(target.attributes))geo.setAttribute(k,v);
@@ -328,23 +348,27 @@ function displayShape(mesh,under,motion,f,toCar,fromCar){
     const pos=target.attributes.position.clone(),norm=target.attributes.normal.clone();
     pos.setUsage(THREE.DynamicDrawUsage);norm.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('position',pos);geo.setAttribute('normal',norm);
+    rec?.geo.dispose();
     rec={target,geo,pos,norm};renderShapes.set(mesh,rec);
   }
   const end=target.attributes.position,normal=target.attributes.normal;
-  if(rec.motion!==motion||rec.version!==dentVersion){
-    rec.motion=motion;rec.version=dentVersion;
+  if(rebuild){
+    rec.motion=motion;rec.version=version;
     const p=V3(),positions=rec.pos.array;let changed=false;
-    for(let i=0;i<end.count;i++){
-      const j=i*3,tri=i-i%3;
-      const cut=under?rearGone((base[tri*3+2]+base[tri*3+5]+base[tri*3+8])/3):mesh.userData.cut?.has(tri*3);
-      if(cut)p.fromBufferAttribute(end,i);
-      else{
-        p.fromArray(base,j);
-        if(under)warpFrame(p,motion.frame);
-        else{p.applyMatrix4(toCar);shapeVertex(p,motion.marks,motion.frame);p.applyMatrix4(fromCar);}
+    for(let tri=0;tri<positions.length;tri+=9){
+      const cut=under?rearGone((base[tri+2]+base[tri+5]+base[tri+8])/3):mesh.userData.cut?.has(tri);
+      for(let j=tri;j<tri+9;j+=3){
+        p.fromArray(cut?end.array:base,j);
+        if(!cut){
+          if(under)warpFrame(p,motion.frame);
+          else if(marks.length||motion.frame){
+            if(shapeVertex(p.applyMatrix4(toCar),marks,motion.frame))p.applyMatrix4(fromCar);
+            else p.fromArray(base,j);
+          }
+        }
+        p.toArray(positions,j);
+        if(Math.abs(p.x-end.array[j])+Math.abs(p.y-end.array[j+1])+Math.abs(p.z-end.array[j+2])>0.0001)changed=true;
       }
-      p.toArray(positions,j);
-      if(Math.abs(p.x-end.getX(i))+Math.abs(p.y-end.getY(i))+Math.abs(p.z-end.getZ(i))>0.0001)changed=true;
     }
     rec.changed=changed;
     if(changed){
@@ -367,6 +391,8 @@ function displayCrush(time){
   vehMesh.grp.updateMatrixWorld(true);
   const inv=vehMesh.grp.matrixWorld.clone().invert(),M=new THREE.Matrix4(),Mi=new THREE.Matrix4();
   for(const mesh of bodyMeshes()){
+    // El destino debe corresponder al golpe actual, no a una malla aún en cola.
+    if(mesh.userData.damageVersion!==dentVersion)continue;
     M.multiplyMatrices(inv,mesh.matrixWorld);Mi.copy(M).invert();
     displayShape(mesh,false,crushMotion,f,M,Mi);
   }
@@ -803,9 +829,8 @@ function bodyGroundImpact(o,vImp,p,work){
    collideWorld (car driving into a body) — so they can never
    disagree about where the surface is again. */
 let _tris=null, _trisKey='';
-const _sfA=V3(), _sfB=V3(), _sfC=V3();
 function buildBodyTris(){
-  if(typeof updateDamageMesh==='function')updateDamageMesh(); // dented vertex positions must be current
+  updateDamageMesh();
   const box=hullBox(); if(!box||!isFinite(box.min.x))return null;
   updateDamageMesh();
   vehMesh.grp.updateMatrixWorld(true);
@@ -818,23 +843,31 @@ function buildBodyTris(){
   for(const m of meshes){
     M.multiplyMatrices(toGrp,m.matrixWorld);
     const pos=m.geometry.attributes.position, idx=m.geometry.index, cut=m.userData.cut;
-    const nTri=idx?idx.count/3:pos.count/3; // INDEXED geometry: triangles come from the index buffer, never from vertex order
-    for(let t=0;t<nTri;t++){
-      const ia=idx?idx.getX(t*3):t*3, ib=idx?idx.getX(t*3+1):t*3+1, ic=idx?idx.getX(t*3+2):t*3+2;
-      if(cut&&cut.has(ia*3))continue; // detached panel (hood, bumpers): no surface there anymore
-      _sfA.fromBufferAttribute(pos,ia).applyMatrix4(M);
-      _sfB.fromBufferAttribute(pos,ib).applyMatrix4(M);
-      _sfC.fromBufferAttribute(pos,ic).applyMatrix4(M);
-      _sfA.toArray(storage,write);_sfB.toArray(storage,write+3);_sfC.toArray(storage,write+6);
-      write+=9;
+    const indices=idx?.array,count=idx?.count??pos.count,e=M.elements;
+    const xyz=pos.itemSize===3&&!pos.isInterleavedBufferAttribute&&!pos.normalized&&!pos.isFloat16BufferAttribute?pos.array:null;
+    for(let t=0;t<count;t+=3){
+      const first=indices?indices[t]:t;
+      if(cut?.has(first*3))continue;
+      for(let j=t;j<t+3;j++){
+        const i=indices?indices[j]:j,k=i*3;
+        const x=xyz?xyz[k]:pos.getX(i),y=xyz?xyz[k+1]:pos.getY(i),z=xyz?xyz[k+2]:pos.getZ(i);
+        storage[write++]=e[0]*x+e[4]*y+e[8]*z+e[12];
+        storage[write++]=e[1]*x+e[5]*y+e[9]*z+e[13];
+        storage[write++]=e[2]*x+e[6]*y+e[10]*z+e[14];
+      }
     }
   }
   if(!write)return null;
   const v=write===capacity?storage:storage.subarray(0,write),n=write/9;
   // El chasis doblado puede sobresalir del volumen original.
-  const current=new THREE.Box3();for(let i=0;i<v.length;i+=3)current.expandByPoint(_sfA.fromArray(v,i));
+  let hx0=Infinity,hy0=Infinity,hz0=Infinity,hx1=-Infinity,hy1=-Infinity,hz1=-Infinity;
+  for(let i=0;i<v.length;i+=3){
+    const x=v[i],y=v[i+1],z=v[i+2];
+    hx0=Math.min(hx0,x);hy0=Math.min(hy0,y);hz0=Math.min(hz0,z);
+    hx1=Math.max(hx1,x);hy1=Math.max(hy1,y);hz1=Math.max(hz1,z);
+  }
   const bb=new Float32Array(n*6), cell=0.5;
-  const gnx=Math.max(1,Math.ceil((current.max.x-current.min.x)/cell)), gnz=Math.max(1,Math.ceil((current.max.z-current.min.z)/cell));
+  const gnx=Math.max(1,Math.ceil((hx1-hx0)/cell)), gnz=Math.max(1,Math.ceil((hz1-hz0)/cell));
   const grid=[]; for(let i=0;i<gnx*gnz;i++)grid.push([]);
   for(let t=0;t<n;t++){
     const o=t*9;
@@ -842,12 +875,11 @@ function buildBodyTris(){
     const mny=Math.min(v[o+1],v[o+4],v[o+7]), mxy=Math.max(v[o+1],v[o+4],v[o+7]);
     const mnz=Math.min(v[o+2],v[o+5],v[o+8]), mxz=Math.max(v[o+2],v[o+5],v[o+8]);
     bb[t*6]=mnx; bb[t*6+1]=mny; bb[t*6+2]=mnz; bb[t*6+3]=mxx; bb[t*6+4]=mxy; bb[t*6+5]=mxz;
-    const ix0=clamp(Math.floor((mnx-current.min.x)/cell),0,gnx-1), ix1=clamp(Math.floor((mxx-current.min.x)/cell),0,gnx-1);
-    const iz0=clamp(Math.floor((mnz-current.min.z)/cell),0,gnz-1), iz1=clamp(Math.floor((mxz-current.min.z)/cell),0,gnz-1);
+    const ix0=clamp(Math.floor((mnx-hx0)/cell),0,gnx-1), ix1=clamp(Math.floor((mxx-hx0)/cell),0,gnx-1);
+    const iz0=clamp(Math.floor((mnz-hz0)/cell),0,gnz-1), iz1=clamp(Math.floor((mxz-hz0)/cell),0,gnz-1);
     for(let iz=iz0;iz<=iz1;iz++)for(let ix=ix0;ix<=ix1;ix++)grid[iz*gnx+ix].push(t);
   }
-  return {v,bb,n,cell,x0:current.min.x,z0:current.min.z,gnx,gnz,grid,stamp:new Int32Array(n),qid:0,
-    hx0:current.min.x,hy0:current.min.y,hz0:current.min.z,hx1:current.max.x,hy1:current.max.y,hz1:current.max.z};
+  return {v,bb,n,cell,x0:hx0,z0:hz0,gnx,gnz,grid,stamp:new Int32Array(n),qid:0,hx0,hy0,hz0,hx1,hy1,hz1};
 }
 function bodyTris(){
   if(!vehMesh||!vehMesh.grp)return null;
@@ -879,10 +911,18 @@ function shellPoints(){
     }
     out.push(x,y,z);
   };
+  const edge2=(a,b)=>{
+    const x=v[a]-v[b],y=v[a+1]-v[b+1],z=v[a+2]-v[b+2];
+    return x*x+y*y+z*z;
+  };
   for(let t=0;t<s.n;t++){
     const o=t*9;
-    const L=Math.max(Math.hypot(v[o+3]-v[o],v[o+4]-v[o+1],v[o+5]-v[o+2]),Math.hypot(v[o+6]-v[o],v[o+7]-v[o+1],v[o+8]-v[o+2]),Math.hypot(v[o+6]-v[o+3],v[o+7]-v[o+4],v[o+8]-v[o+5]));
-    const N=clamp(Math.ceil(L/STEP),1,30);
+    let steps=Math.sqrt(Math.max(edge2(o,o+3),edge2(o,o+6),edge2(o+3,o+6)))/STEP;
+    if(Math.abs(steps-Math.round(steps))<1e-12){
+      const edge=(a,b)=>Math.hypot(v[a]-v[b],v[a+1]-v[b+1],v[a+2]-v[b+2]);
+      steps=Math.max(edge(o,o+3),edge(o,o+6),edge(o+3,o+6))/STEP;
+    }
+    const N=clamp(Math.ceil(steps),1,30);
     for(let i=0;i<=N;i++)for(let j=0;j<=N-i;j++){const a=i/N,b=j/N,c=1-a-b;
       push(v[o]*c+v[o+3]*a+v[o+6]*b, v[o+1]*c+v[o+4]*a+v[o+7]*b, v[o+2]*c+v[o+5]*a+v[o+8]*b);}
   }
@@ -960,7 +1000,7 @@ function relVel(c,out,pseudo){
 
 /* ---- generación de contactos ----
    n apunta hacia donde debe moverse A (alejándose de B). */
-let contacts=[];
+const contacts=[],solverBodies=[],solverAwake=[],solverPinned=[];
 const warm=new Map();
 function addContact(a,b,p,n,depth,mu,key,pair){
   const c={a,b,n:n.clone(),p:p.clone(),ra:a?p.clone().sub(a.x):V3(),rb:b?p.clone().sub(b.x):V3(),depth,mu,key,pair,jn:0,jp:0,ft:V3()};
@@ -1044,7 +1084,8 @@ function probeBodyVsShell(d,T,cl,toCar,out){
 function contactCar(d){
   if(d.o.pin)return;
   const o=d.o;
-  if(car.pos.distanceTo(d.x)>d.sh.rad+spec.len*0.5+1.6)return;
+  const reach=d.sh.rad+spec.len*0.5+1.6;
+  if(car.pos.distanceToSquared(d.x)>reach*reach)return;
   const S=shellPoints(); if(!S)return;
   const cl=_l.copy(d.x).sub(car.pos).applyQuaternion(_q1.copy(car.quat).invert()).clone();
   const rel=_q2.copy(d.q).invert().multiply(car.quat); // car local -> body local
@@ -1427,8 +1468,9 @@ function solveWorld(dt,carSupports){
   const carAsleep=!!car.asleep;
   carDyn.x=bodyCenter.copy(car.pos).add(centerOffset()); carDyn.v=car.vel; carDyn.w=car.angVel; carDyn.im=carAsleep||car.pinned?0:1/vehicleMass();
   carDyn.pv.set(0,0,0); carDyn.pw.set(0,0,0);
-  contacts=[];
-  const list=[], awake=[];
+  contacts.length=0;
+  const list=solverBodies,awake=solverAwake,hanging=solverPinned;
+  list.length=awake.length=hanging.length=0;
   for(const o of BODIES){
     if(o.dead)continue;
     const grabbed=typeof rockGrab!=='undefined'&&rockGrab.active&&rockGrab.rock===o;
@@ -1502,6 +1544,7 @@ function solveWorld(dt,carSupports){
   /* preparar + warm start */
   for(const c of contacts){
     c.kn=(c.a?c.a.im:0)+(c.b?c.b.im:0)+angTerm(c.a,c.ra,c.n)+angTerm(c.b,c.rb,c.n);
+    c.bias=Math.min(0.9,Math.max(0,c.depth-0.008)*0.2/dt);
     relVel(c,_rv); c.vn0=_rv.dot(c.n);
     const sa=c.a?.o?.stone,sb=c.b?.o?.stone;
     let bounce=0.12;
@@ -1540,7 +1583,7 @@ function solveWorld(dt,carSupports){
     if(c.a)impulse(c.a,c.ra,P,1,pseudo?c.a.pv:c.a.v,pseudo?c.a.pw:c.a.w);
     if(c.b)impulse(c.b,c.rb,P,-1,pseudo?c.b.pv:c.b.v,pseudo?c.b.pw:c.b.w);
   };
-  const hanging=awake.filter(d=>d.o.pin);
+  for(const d of awake)if(d.o.pin)hanging.push(d);
   for(let it=0;it<12;it++){
     for(const d of hanging)solvePin(d,dt);
     for(const c of contacts){
@@ -1554,11 +1597,12 @@ function solveWorld(dt,carSupports){
       _t.divideScalar(vt);
       const kt=(c.a?c.a.im:0)+(c.b?c.b.im:0)+angTerm(c.a,c.ra,_t)+angTerm(c.b,c.rb,_t);
       const nf=_frictionTrial.copy(c.ft).addScaledVector(_t,-vt/kt), lim=c.mu*c.jn;
-      if(nf.length()>lim)nf.setLength(lim);
+      const len2=nf.lengthSq();
+      if(len2>lim*lim)nf.multiplyScalar(lim/Math.sqrt(len2));
       apply(c,_P.copy(nf).sub(c.ft),false); c.ft.copy(nf);
     }
     /* corrección de penetración (pseudo-velocidades) */
-    const bias=Math.min(0.9,Math.max(0,c.depth-0.008)*0.2/dt);
+    const bias=c.bias;
     if(bias>0){
       relVel(c,_rv,true);
       const o2=c.jp; c.jp=Math.max(0,o2+(bias-_rv.dot(c.n))/c.kn);
@@ -1986,12 +2030,10 @@ function detachPart(name){
   if(partsLost[name]||section&&(!frameState||frameState.split))return;
   updateDamageMesh();
   vehMesh.grp.updateMatrixWorld(true);
-  const toGrp=new THREE.Matrix4().copy(vehMesh.grp.matrixWorld).invert(), M=new THREE.Matrix4(), v=V3(), box=new THREE.Box3();
+  const toGrp=new THREE.Matrix4().copy(vehMesh.grp.matrixWorld).invert(), M=new THREE.Matrix4(),box=hullBox();
   const meshes=bodyMeshes();
   for(const m of meshes){
     if(!m.userData.crush){m.geometry=subdivide(m.geometry,0.24);m.userData.crush=Float32Array.from(m.geometry.attributes.position.array);}
-    M.multiplyMatrices(toGrp,m.matrixWorld);
-    const b=m.userData.crush; for(let i=0;i<b.length;i+=3)box.expandByPoint(v.fromArray(b,i).applyMatrix4(M));
   }
   const H=box.max.y-box.min.y, L=box.max.z-box.min.z;
   const mount=section?{}:vehicleMounts().find(m=>m.part===name);
@@ -2186,8 +2228,10 @@ const _tri=new THREE.Triangle(), _cp=V3(), _sp=V3(), _sq=V3(), _scN=V3();
 function nearestPanel(p,maxD){
   const s=bodyTris(); if(!s)return null;
   const cx=v=>clamp(Math.floor((v-s.x0)/s.cell),0,s.gnx-1), cz=v=>clamp(Math.floor((v-s.z0)/s.cell),0,s.gnz-1);
+  const id=++s.qid;
   let best=maxD*maxD, out=null;
   for(let iz=cz(p.z-maxD);iz<=cz(p.z+maxD);iz++)for(let ix=cx(p.x-maxD);ix<=cx(p.x+maxD);ix++)for(const t of s.grid[iz*s.gnx+ix]){
+    if(s.stamp[t]===id)continue;s.stamp[t]=id;
     const o=t*6, b=s.bb;
     if(p.x<b[o]-maxD||p.x>b[o+3]+maxD||p.y<b[o+1]-maxD||p.y>b[o+4]+maxD||p.z<b[o+2]-maxD||p.z>b[o+5]+maxD)continue;
     _tri.a.fromArray(s.v,t*9); _tri.b.fromArray(s.v,t*9+3); _tri.c.fromArray(s.v,t*9+6);
@@ -2435,23 +2479,28 @@ function updateBodyMud(){
 
 /* ---- bodywork deformation ---- */
 function subdivide(geo,maxEdge,buildNormals=true){
-  const src=geo.index?geo.toNonIndexed():geo, names=Object.keys(src.attributes);
+  const names=Object.keys(geo.attributes),indices=geo.index?.array;
   // Un vértice contiene todos sus atributos en doble precisión. Cada nivel
   // usa su propio punto medio, reutilizable tras terminar sus dos hijos.
-  const attrs=names.map(n=>src.attributes[n]), sizes=attrs.map(a=>a.itemSize);
+  const attrs=names.map(n=>geo.attributes[n]), sizes=attrs.map(a=>a.itemSize);
+  const arrays=attrs.map(a=>!a.normalized&&!a.isInterleavedBufferAttribute&&!a.isFloat16BufferAttribute?a.array:null);
   const offsets=[];let stride=0;
   for(const size of sizes){offsets.push(stride);stride+=size;}
-  let capacity=src.attributes.position.count;
+  const sourceCount=indices?indices.length:geo.attributes.position.count;
+  let capacity=sourceCount;
   const out=sizes.map(size=>new Float32Array(capacity*size)),P=offsets[names.indexOf('position')];
   let written=0;
   const vertex=()=>new Float64Array(stride),A=vertex(),B=vertex(),C=vertex();
   const mids=Array.from({length:7},vertex);
   function read(index,v){
-    for(let n=0;n<attrs.length;n++)for(let k=0;k<sizes[n];k++)
-      v[offsets[n]+k]=attrs[n].getComponent(index,k);
+    if(indices)index=indices[index];
+    for(let n=0;n<attrs.length;n++){
+      const start=index*sizes[n],dest=offsets[n],array=arrays[n];
+      if(array)for(let k=0;k<sizes[n];k++)v[dest+k]=array[start+k];
+      else for(let k=0;k<sizes[n];k++)v[dest+k]=attrs[n].getComponent(index,k);
+    }
     return v;
   }
-  const len=(a,b)=>Math.hypot(a[P]-b[P],a[P+1]-b[P+1],a[P+2]-b[P+2]);
   function write(v){
     if(written===capacity){
       capacity=Math.max(3,capacity*2);
@@ -2466,10 +2515,27 @@ function subdivide(geo,maxEdge,buildNormals=true){
     written++;
   }
   let count=0;
+  const len2=(a,b)=>{
+    const x=a[P]-b[P],y=a[P+1]-b[P+1],z=a[P+2]-b[P+2];
+    return x*x+y*y+z*z;
+  };
+  const maxEdge2=maxEdge*maxEdge;
   function tri(a,b,c,depth){
     if(depth<7&&count<30000){
-      const ab=len(a,b),bc=len(b,c),ca=len(c,a),m=Math.max(ab,bc,ca);
-      if(m>maxEdge){
+      let ab=len2(a,b),bc=len2(b,c),ca=len2(c,a),m=Math.max(ab,bc,ca);
+      // En aristas casi empatadas, conservar el desempate histórico de
+      // Math.hypot. El orden de triángulos identifica los cortes del DVR.
+      const epsilon=m*1e-14;
+      let limit=maxEdge2;
+      if((m>maxEdge2&&((m-ab<=epsilon)+(m-bc<=epsilon)+(m-ca<=epsilon)>1))||
+        Math.abs(m-maxEdge2)<=epsilon){
+        ab=Math.hypot(a[P]-b[P],a[P+1]-b[P+1],a[P+2]-b[P+2]);
+        bc=Math.hypot(b[P]-c[P],b[P+1]-c[P+1],b[P+2]-c[P+2]);
+        ca=Math.hypot(c[P]-a[P],c[P+1]-a[P+1],c[P+2]-a[P+2]);
+        m=Math.max(ab,bc,ca);
+        limit=maxEdge;
+      }
+      if(m>limit){
         const l=m===ab?a:m===bc?b:c,r=m===ab?b:m===bc?c:a,q=mids[depth];
         for(let k=0;k<stride;k++)q[k]=(l[k]+r[k])/2;
         if(m===ab){tri(a,q,c,depth+1);tri(q,b,c,depth+1);}
@@ -2480,7 +2546,7 @@ function subdivide(geo,maxEdge,buildNormals=true){
     }
     count++;write(a);write(b);write(c);
   }
-  const groups=src.groups.length?src.groups:[{start:0,count:src.attributes.position.count,materialIndex:0}];
+  const groups=geo.groups.length?geo.groups:[{start:0,count:sourceCount,materialIndex:0}];
   const g=new THREE.BufferGeometry(), newGroups=[];
   for(const gr of groups){
     const start=count*3;
@@ -2488,7 +2554,7 @@ function subdivide(geo,maxEdge,buildNormals=true){
     newGroups.push([start,count*3-start,gr.materialIndex]);
   }
   names.forEach((n,i)=>g.setAttribute(n,new THREE.BufferAttribute(written===capacity?out[i]:out[i].slice(0,written*sizes[i]),sizes[i])));
-  if(src.groups.length)newGroups.forEach(x=>g.addGroup(...x));
+  if(geo.groups.length)newGroups.forEach(x=>g.addGroup(...x));
   if(buildNormals)g.computeVertexNormals();
   return g;
 }
@@ -2499,53 +2565,79 @@ function bodyMeshes(){
   return list;
 }
 let _drawnDents='';
-// Reconstruir toda la chapa en un solo cuadro costó 99 ms en el primer
-// impacto contra el tope y 72 ms en el segundo (frames de 452 ms y
-// 400 ms): se limita la reconstrucción a 2 mallas por cuadro y el resto
-// queda en cola para los cuadros siguientes, acotando el coste por
-// cuadro para cualquier vehículo o impacto. La animación de
-// aplastamiento (displayCrush) cubre la transición visual, así que una
-// abolladura que se completa en 3–4 cuadros no se nota.
+// El dibujo actualiza hasta dos mallas por llamada. El detector de
+// contactos también puede adelantar la cola al pedir la chapa actual.
 const DMG_MESHES_PER_FRAME=2;
 let _dmgQueue=[], _dmgQueueKey='';
+const dentBounds=new THREE.Box3();
+function meshDents(mesh,marks,toCar){
+  if(!marks.length)return marks;
+  const data=mesh.userData;
+  data.dentBounds??=new THREE.Box3().setFromArray(data.crush);
+  dentBounds.copy(data.dentBounds).applyMatrix4(toCar);
+  return marks.filter(({p,r})=>{
+    const reach=r+1e-7,min=dentBounds.min,max=dentBounds.max;
+    return p.x+reach>=min.x&&p.x-reach<=max.x&&p.y+reach>=min.y&&p.y-reach<=max.y&&p.z+reach>=min.z&&p.z-reach<=max.z;
+  });
+}
 function shapeVertex(v,marks,frame){
-      let ox=0,oy=0,oz=0;
-      for(const d of marks){
-        const dx=v.x-d.p.x,dy=v.y-d.p.y,dz=v.z-d.p.z;
-        if(Math.abs(dx)>d.r||Math.abs(dy)>d.r||Math.abs(dz)>d.r)continue;
-        const q=Math.hypot(dx,dy,dz)/d.r;
-        if(q>=1)continue;
-        // crumple: smooth falloff with position-based wrinkles (shared vertices move alike)
-        const f=(1-q*q)*d.depth*(0.9+0.14*Math.sin(v.x*7+d.seed)*Math.sin(v.y*9+v.z*6));
-        ox+=d.d.x*f; oy+=d.d.y*f; oz+=d.d.z*f;
-      }
-      const o=Math.hypot(ox,oy,oz), k=o>0.6?0.6/o:1; // metal cannot collapse forever
-      warpFrame(v,frame);v.x+=ox*k; v.y+=oy*k; v.z+=oz*k;
+  let ox=0,oy=0,oz=0;
+  for(const d of marks){
+    const dx=v.x-d.p.x,dy=v.y-d.p.y,dz=v.z-d.p.z;
+    if(Math.abs(dx)>d.r||Math.abs(dy)>d.r||Math.abs(dz)>d.r)continue;
+    const q2=(dx*dx+dy*dy+dz*dz)/(d.r*d.r);
+    if(q2>=1)continue;
+    // crumple: smooth falloff with position-based wrinkles (shared vertices move alike)
+    const f=(1-q2)*d.depth*(0.9+0.14*Math.sin(v.x*7+d.seed)*Math.sin(v.y*9+v.z*6));
+    ox+=d.d.x*f; oy+=d.d.y*f; oz+=d.d.z*f;
+  }
+  const o2=ox*ox+oy*oy+oz*oz, k=o2>0.36?0.6/Math.sqrt(o2):1; // metal cannot collapse forever
+  if(!frame&&o2===0)return false;
+  if(frame)warpFrame(v,frame);
+  v.x+=ox*k; v.y+=oy*k; v.z+=oz*k;
+  return true;
 }
 function updateDamageMesh(){
   const key=dentVersion+':'+vehMesh.grp.uuid+':'+!!vehMesh._realModel;
   if(key===_drawnDents)return;
-  if(key!==_dmgQueueKey){ _dmgQueue=bodyMeshes().slice(); _dmgQueueKey=key; }
+  if(key!==_dmgQueueKey){ _dmgQueue=bodyMeshes(); _dmgQueueKey=key; }
   if(!_dmgQueue.length){ _drawnDents=key; return; }
   const grp=vehMesh.grp; grp.updateMatrixWorld(true);
   const toGrp=new THREE.Matrix4().copy(grp.matrixWorld).invert(), M=new THREE.Matrix4(), Mi=new THREE.Matrix4(), v=V3();
   let done=0;
   while(_dmgQueue.length&&done<DMG_MESHES_PER_FRAME){
-    const m=_dmgQueue.shift();
+    const m=_dmgQueue.shift(),data=m.userData;
+    const fresh=!data.crush,cut=data.cut;
     if(!m.userData.crush){
-      if(!dents.length&&!frameState)continue;
+      if(!dents.length&&!frameState&&!cut?.size)continue;
       const g=subdivide(m.geometry,0.24,false); // Las normales se calculan debajo, sobre la abolladura final.
       m.geometry=g; m.userData.crush=Float32Array.from(g.attributes.position.array);
     }
+    M.multiplyMatrices(toGrp,m.matrixWorld);
+    const marks=meshDents(m,dents,M);
+    const active=!!(marks.length||frameState||cut?.size);
+    const changed=active||data.damageActive;
+    data.damageActive=active;data.damageVersion=dentVersion;
+    if(!fresh&&!changed)continue;
     done++;
-    const base=m.userData.crush, pos=m.geometry.attributes.position;
-    M.multiplyMatrices(toGrp,m.matrixWorld); Mi.copy(M).invert();
-    for(let i=0;i<pos.count;i++){
-      v.fromArray(base,i*3).applyMatrix4(M);
-      shapeVertex(v,dents,frameState);
-      const tri=i-i%3;
-      if(m.userData.cut&&m.userData.cut.has(tri*3))v.fromArray(base,tri*3); else v.applyMatrix4(Mi);
-      pos.setXYZ(i,v.x,v.y,v.z);
+    const base=data.crush,pos=m.geometry.attributes.position,positions=pos.array;
+    if(!active)positions.set(base);
+    else{
+      Mi.copy(M).invert();
+      for(let tri=0;tri<positions.length;tri+=9){
+        if(cut?.has(tri)){
+          for(let j=tri;j<tri+9;j+=3){positions[j]=base[tri];positions[j+1]=base[tri+1];positions[j+2]=base[tri+2];}
+          continue;
+        }
+        for(let j=tri;j<tri+9;j+=3){
+          v.fromArray(base,j);
+          if(marks.length||frameState){
+            if(shapeVertex(v.applyMatrix4(M),marks,frameState))v.applyMatrix4(Mi);
+            else v.fromArray(base,j);
+          }
+          v.toArray(positions,j);
+        }
+      }
     }
     pos.needsUpdate=true; damageNormals(m.geometry); m.geometry.computeBoundingSphere();
   }

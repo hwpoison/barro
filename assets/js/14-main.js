@@ -35,10 +35,14 @@ function syncMesh(){
     g.spinG.rotation.x=-v.spin;
     g.wg.visible=!w.lost;
     g.spinG.rotation.z=w.health<70?Math.sin(v.spin)*(70-w.health)*0.0022:0; // bent wheel wobbles
+    const mud=(w.mud||0)*0.85,children=g.spinG.children.length;
+    // Al cargar el GLB aparece otro grupo y sus materiales también se tiñen.
+    if(g.drawnMud===mud&&g.mudChildCount===children)return;
+    g.drawnMud=mud;g.mudChildCount=children;
     g.spinG.traverse(o=>{
       if(!o.isMesh)return;
       if(!o.userData.base){o.material=o.material.clone();o.userData.base=o.material.color.clone();}
-      o.material.color.copy(o.userData.base).lerp(MUD_TINT,(w.mud||0)*0.85);
+      o.material.color.copy(o.userData.base).lerp(MUD_TINT,mud);
     });
   });
   followSun(view.pos);
@@ -174,7 +178,7 @@ function perfTick(nowT){
   const sorted=gaps.length>=20?gaps.slice().sort((a,b)=>a-b):null;
   $('perfMs').textContent=avgMs.toFixed(1)+' ms'+(sorted?' · P99 '+sorted[Math.ceil(sorted.length*0.99)-1].toFixed(1)+' ms':'');
   $('perfPhys').textContent=(_perf.physicsMs/_perf.frames).toFixed(1)+' ms';
-  $('perfCost').textContent=gfxPreset+' · rec '+(_perf.recMs/_perf.frames).toFixed(1)+
+  $('perfCost').textContent=gfxPreset+(renderScale<1?' '+Math.round(renderScale*100)+'%':'')+' · rec '+(_perf.recMs/_perf.frames).toFixed(1)+
     ' · dibujo '+(_perf.renderMs/_perf.frames).toFixed(1)+' · CPU '+(_perf.workMs/_perf.frames).toFixed(1)+' ms'+
     (frameGpu.ms===null||frameGpu.preset!==gfxPreset?'':' · GPU '+frameGpu.ms.toFixed(1)+' ms');
   const ri=renderer.info.render;
@@ -186,11 +190,32 @@ function perfTick(nowT){
      número no llega al total, el mundo se ve en colores planos
      y acá queda el porqué a la vista, sin abrir la consola. */
   $('perfTex').textContent=texStats.ok+'/'+texStats.total+(texStats.fail?' · '+texStats.fail+' fallaron':'');
+  tuneSceneResolution(nowT,sorted);
   _perf.acc=0; _perf.recMs=_perf.renderMs=_perf.workMs=0; _perf.physicsMs=0; _perf.frames=0; _perf.maxGap=0;
 }
 // Consulta opcional de GPU, una por segundo. Nunca esperar por el resultado:
  // la lectura sólo se hace en otro cuadro, después de QUERY_RESULT_AVAILABLE.
-const frameGpu={ext:renderer.getContext().getExtension('EXT_disjoint_timer_query_webgl2'),pending:null,next:0,ms:null,preset:''};
+const frameGpu={ext:renderer.getContext().getExtension('EXT_disjoint_timer_query_webgl2'),pending:null,next:0,ms:null,preset:'',scale:1};
+let nextResolutionCheck=0;
+function tuneSceneResolution(now,gaps){
+  if(!gaps||qualitySample.elapsed<1500||document.hidden||now<nextResolutionCheck||gfxPreset==='bajo')return;
+  const median=gaps[gaps.length>>1],cpu=_perf.workMs/_perf.frames;
+  const gpu=frameGpu.preset===gfxPreset&&frameGpu.scale===renderScale?frameGpu.ms:null;
+  let scale=renderScale;
+  // La mediana de dos segundos evita bajar resolución por un choque aislado.
+  // Sin cronómetro de GPU, bajar sólo si la CPU tiene margen.
+  if(median>21&&(gpu===null?cpu<median*.75:gpu>13)){
+    scale=Math.max(.7,Math.round((scale-.1)*10)/10);
+  }else if(median<18&&gpu!==null&&gpu<8){
+    scale=Math.min(1,Math.round((scale+.1)*10)/10);
+  }
+  if(scale===renderScale)return;
+  renderScale=scale;
+  setSceneResolution(GFX_PRESETS[gfxPreset]);
+  frameGpu.ms=null;
+  nextResolutionCheck=now+2500;
+  qualitySample.gaps.length=0;qualitySample.elapsed=0;
+}
 renderer.domElement.addEventListener('webglcontextlost',()=>{
   frameGpu.pending=null;frameGpu.ext=null;frameGpu.ms=null;
 });
@@ -205,13 +230,14 @@ function beginGpuSample(now){
       gl.deleteQuery(pending);frameGpu.pending=null;frameGpu.ms=null;return false;
     }
     if(!gl.getQueryParameter(pending,gl.QUERY_RESULT_AVAILABLE))return false;
-    if(frameGpu.preset===gfxPreset)frameGpu.ms=gl.getQueryParameter(pending,gl.QUERY_RESULT)/1e6;
+    if(frameGpu.preset===gfxPreset&&frameGpu.scale===renderScale)frameGpu.ms=gl.getQueryParameter(pending,gl.QUERY_RESULT)/1e6;
     gl.deleteQuery(pending);frameGpu.pending=null;
   }
   if(now<frameGpu.next)return false;
   frameGpu.next=now+1000;
   if(frameGpu.preset!==gfxPreset)frameGpu.ms=null;
   frameGpu.preset=gfxPreset;
+  frameGpu.scale=renderScale;
   const query=gl.createQuery();if(!query)return false;
   gl.beginQuery(frameGpu.ext.TIME_ELAPSED_EXT,query);frameGpu.pending=query;return true;
 }

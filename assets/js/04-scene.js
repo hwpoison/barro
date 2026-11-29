@@ -33,12 +33,14 @@ function trackSurfaceTexture(texture){
   texture.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());
 }
 const surfaceSize=new THREE.Vector2();
+let renderScale=1;
 function setSceneResolution(p,resize=false){
-  const ratio=Math.min(devicePixelRatio||1,p.pixelRatio);
+  const nativeRatio=Math.min(devicePixelRatio||1,p.pixelRatio);
+  const ratio=nativeRatio*renderScale;
   const capacity=renderer.getPixelRatio();
   // Sólo Ultra puede necesitar una superficie mayor. Al bajar se reutiliza
   // la superficie que ya funciona y se dibuja en un rectángulo más pequeño.
-  if(ratio>capacity)renderer.setPixelRatio(ratio);
+  if(nativeRatio>capacity)renderer.setPixelRatio(nativeRatio);
   if(resize)renderer.setSize(innerWidth,innerHeight);
   const backing=renderer.getPixelRatio();
   renderer.getDrawingBufferSize(surfaceSize);
@@ -63,6 +65,7 @@ function applyGfxPreset(name){
   if(typeof recordQualitySwitch==='function')recordQualitySwitch(gfxPreset,name);
   setRutQuality(GFX_PRESETS[gfxPreset],p);
   gfxPreset=name; gfxState.preset=name; gfxState.particleRate=p.particles;
+  renderScale=1;
   setSceneResolution(p);
   // Mantener la luz en la misma variante GLSL evita crear una segunda
   // familia de programas para toda la escena al entrar en Bajo. Allí se
