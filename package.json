@@ -1,0 +1,1 @@
+{"description":"Simulador de conducción y colisiones en barro, con física real (Pacejka, Bekker, daños BeamNG, DVR de 90 s)","devDependencies":{"vite":"^8.4.0"},"name":"barro","private":true,"scripts":{"dev":"vite","preview":"vite preview"},"version":"1.0.0"}

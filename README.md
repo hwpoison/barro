@@ -4,13 +4,14 @@ Simulador de conducción con física real en barro, agua, arena, pasto, cemento 
 
 ## Cómo ejecutarlo
 
-El juego carga sus modelos, texturas y sonidos con `fetch`, así que **no abre con `file://`**. Hay que servir la carpeta con cualquier servidor estático:
+El juego carga sus modelos, texturas y sonidos con `fetch`, así que **no abre con `file://`**. La forma prevista es con npm:
 
 ```bash
-python3 -m http.server 8000
+npm install
+npm run dev
 ```
 
-y abrir http://localhost:8000 en el navegador. En el repo, también se puede activar **GitHub Pages** (Settings → Pages → Deploy from a branch, carpeta raíz) y jugar desde la web.
+y abrir http://localhost:5173 en el navegador. Alternativa sin npm: cualquier servidor estático, por ejemplo `python3 -m http.server 8000` y abrir http://localhost:8000. En el repo, también se puede activar **GitHub Pages** (Settings → Pages → Deploy from a branch, carpeta raíz) y jugar desde la web.
 
 ## Contenido
 
