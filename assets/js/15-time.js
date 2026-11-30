@@ -139,8 +139,15 @@
 const DVR_FPS=30, DVR_MAX=Math.round(DVR_FPS*90); // 90 s de historia grabada
 const DVR_REWIND_SEC=30; // LIMITE DE RETROCESO: como maximo 30 s hacia atras desde el presente; el reloj de arena se vacia al retroceder y se llena al avanzar, y vacio la regresion se detiene
 const timeCtl={mode:'live',cursor:-1,playPos:0,holdDir:0,holdT:0}; // mode: live | paused | rewind | forward · holdDir/holdT: rampa de velocidad del mantener apretado (0 = no viene de un mantener, p. ej. play = 1× siempre)
-const dvr={frames:[],prev:null,lastCap:-9,grpKey:'',capSpec:'',cutsKey:null,cutsSnap:null,scrHash:null,scrSnap:null,appliedCuts:null,appliedScr:null,gridBase:-1,partial:null,appliedIdx:-999,appliedDentSig:null,waveTouched:null,floodVersion:-1,floodSnap:null,bodySnaps:null,prevWakes:null};
+const dvr={
+  frames:[],prev:null,lastCap:-9,grpKey:'',capSpec:'',
+  cutsKey:null,cutsSnap:null,scrHash:null,scrSnap:null,
+  appliedCuts:null,appliedScr:null,appliedIdx:-999,appliedDentSig:null,
+  gridBase:-1,partial:null,floodVersion:-1,floodSnap:null,bodySnaps:null,prevWakes:null
+};
 const DVR_GRIDS=[deform,churn,packed,skid,flood,floodSeed]; // el orden importa: 0 = deform (slump)
+const replayTyreSurfaces=Object.fromEntries(Object.entries(TERRAINS).map(([zone,surface])=>[zone,{...surface,zone}]));
+replayTyreSurfaces.solid={...TERRAINS.cement,zone:'solid'};
 function timeHead(){ return dvr.frames.length-1; }
 function timeOffset(){ // segundos grabados entre la posición (fraccionaria) y el presente
   const f=dvr.frames; if(f.length<2||timeCtl.cursor<0)return 0;
@@ -158,9 +165,14 @@ function movedSince(a,b){
 }
 function recordedSceneChanged(a,b){
   const c=a.car,d=b.car;
+  if(a.weather?.mode!==b.weather?.mode||a.weather?.windSpeed!==b.weather?.windSpeed||a.weather?.windFrom!==b.weather?.windFrom||
+     Math.abs((a.weather?.hour??0)-(b.weather?.hour??0))>.025)return true;
   if(movedSince(c,d)||Math.abs(c.rpm-d.rpm)>100||Math.abs(c.bodyMud-d.bodyMud)>0.015||
      c.gear!==d.gear||c.pinned!==d.pinned||c.dead!==d.dead||c.drowned!==d.drowned||
+     c.ignition!==d.ignition||c.beam!==d.beam||c.hazards!==d.hazards||c.rainLamp!==d.rainLamp||
+     c.parkingBrake!==d.parkingBrake||c.pitLimiter!==d.pitLimiter||c.braking!==d.braking||
      a.oilSpots!==b.oilSpots||a.dentSig!==b.dentSig||a.cutsSnap!==b.cutsSnap||a.scrSnap!==b.scrSnap||
+     a.tyreMarkStart!==b.tyreMarkStart||a.tyreMarkEnd!==b.tyreMarkEnd||
      a.bayMesh!==b.bayMesh||a.bodies.length!==b.bodies.length||a.wheels.length!==b.wheels.length)return true;
   for(const k in a.hp)if(Math.abs(a.hp[k]-b.hp[k])>0.1)return true;
   for(const k in a.parts)if(!!a.parts[k]!==!!b.parts[k])return true;
@@ -169,7 +181,7 @@ function recordedSceneChanged(a,b){
     const w=a.wheels[i],v=b.wheels[i];
     if(w.corner!==v.corner||Math.abs(w.pressure-v.pressure)>0.015||w.lost!==v.lost||Math.abs(w.spin-v.spin)>0.04||Math.abs(w.comp-v.comp)>0.005||
        Math.abs(w.steer-v.steer)>0.015||Math.abs(w.health-v.health)>0.1||
-       Math.abs(w.damper-v.damper)>0.1||Math.abs(w.mud-v.mud)>0.015)return true;
+       Math.abs(w.damper-v.damper)>0.1||Math.abs(w.mud-v.mud)>0.015||Math.abs(w.temp-v.temp)>1)return true;
   }
   for(let i=0;i<a.bodies.length;i++){
     const u=a.bodies[i],v=b.bodies[i];
@@ -222,137 +234,6 @@ function timeRewindFrac(){
   const head=timeHead();if(head<0)return 1;
   const skipped=rewindOrigin===null?0:dvr.frames[head].t-rewindOrigin;
   return clamp(1-(timeOffset()-skipped)/DVR_REWIND_SEC,0,1);
-}
-/* ARENA DEL RELOJ (#tTime): la arena de arriba ES el presupuesto -
-   se vacia a medida que se retrocede y se llena al avanzar (con
-   el adelantar o al reanudar en vivo, que vuelve al presente). La
-   llama syncTimeUI en cada invocacion - dvrScrub la invoca en cada
-   cuadro durante el recorrido, asi la animacion es continua - y
-   recalcula los poligonos de arena del SVG con la fraccion viva:
-   arriba, un triangulo que se achica hacia el cuello; abajo, el
-   monton que crece desde la base. Vacio del todo: clase .hgEmpty
-   en el boton (borde de aviso en main.css) y el titulo lo dice. */
-let _hgTitleKey='';
-/* La MISMA arena se dibuja en dos relojes: el del botón móvil
-   #tTime (hgSandTop/hgSandBot) y el del título del panel
-   TIEMPO · GRABADORA (hgSandTopP/hgSandBotP, ids propios para no
-   duplicar los del botón). _hgSand aplica la fracción viva a un
-   par de polígonos; el aviso de reloj vacío (.hgEmpty y el
-   título) sigue siendo solo del botón móvil. */
-function _hgSand(top,bot,frac){
-  if(!top||!bot)return;
-  if(frac<=0.005){ top.style.display='none'; }
-  else{
-    top.style.display='';
-    const y=11.4-8.6*frac, hw=3.05*frac;
-    top.setAttribute('points',(12-hw).toFixed(2)+','+y.toFixed(2)+' '+(12+hw).toFixed(2)+','+y.toFixed(2)+' 12,11.4');
-  }
-  const fb=1-frac;
-  if(fb<=0.005){ bot.style.display='none'; }
-  else{
-    bot.style.display='';
-    const yb=20.9-8.2*fb, hwb=Math.max(0,(yb-12)*0.36);
-    bot.setAttribute('points',(12-hwb).toFixed(2)+','+yb.toFixed(2)+' '+(12+hwb).toFixed(2)+','+yb.toFixed(2)+' 15.1,20.9 8.9,20.9');
-  }
-}
-function updateHourglass(){
-  const frac=timeRewindFrac();
-  _hgSand($('hgSandTop'),$('hgSandBot'),frac);
-  _hgSand($('hgSandTopP'),$('hgSandBotP'),frac);
-  const btn=$('tTime');
-  if(btn){
-    btn.classList.toggle('hgEmpty',frac<=0.005);
-    const key=String(Math.round(timeOffset()*10));
-    if(key!==_hgTitleKey){ _hgTitleKey=key; btn.title='Tiempo: los controles orbitan alrededor de este boton - retroceso disponible: '+(frac*DVR_REWIND_SEC).toFixed(1).replace('.',',')+' s de '+DVR_REWIND_SEC+' s'; }
-  }
-}
-/* ---------------- INSTANTÁNEAS DE EFECTOS (salpicados, humo, olas) ----------------
-   Solo se guarda lo ACTIVO en el instante (una salpicadura vive
-   ~1 s; en calma no hay nada que guardar), en arreglos tipados
-   compactos por captura. El aspecto visual NO se guarda: se
-   re-deriva al restaurar con las mismas fórmulas de
-   stepParticles/stepSmoke (ver dvrFxRender/dvrSmkRender), así lo
-   restaurado se ve idéntico a lo que el paso de simulación habría
-   dibujado en ese instante, sin coste de almacenamiento extra. */
-/* Salpicaduras (parts/pPos/pCol de 07-particles): por partícula,
-   ranura, posición, color (hex) y 12 campos dinámicos:
-   vx,vy,vz, vida, vidaMáx, gravedad, tipo, tamaño, giro, velGiro,
-   alphaBase, esAgua. */
-function dvrSnapFx(){
-  const {start,count}=pGeo.drawRange,end=start+count;
-  let n=0; for(let i=start;i<end;i++)if(parts[i].life>0)n++;
-  const s={n,idx:new Uint16Array(n),pos:new Float32Array(n*3),hex:new Uint32Array(n),dat:new Float32Array(n*12),cursor:pCursor};
-  let k=0;
-  for(let i=start;i<end;i++){
-    const p=parts[i]; if(p.life<=0)continue;
-    s.idx[k]=i; s.pos[k*3]=pPos[i*3]; s.pos[k*3+1]=pPos[i*3+1]; s.pos[k*3+2]=pPos[i*3+2];
-    s.hex[k]=(Math.round(clamp(pCol[i*3],0,1)*255)<<16)|(Math.round(clamp(pCol[i*3+1],0,1)*255)<<8)|Math.round(clamp(pCol[i*3+2],0,1)*255);
-    const d=k*12;
-    s.dat[d]=p.vx; s.dat[d+1]=p.vy; s.dat[d+2]=p.vz; s.dat[d+3]=p.life; s.dat[d+4]=p.maxLife; s.dat[d+5]=p.g;
-    s.dat[d+6]=p.kind; s.dat[d+7]=p.size; s.dat[d+8]=p.rot; s.dat[d+9]=p.rotV; s.dat[d+10]=p.alpha0; s.dat[d+11]=p.w?1:0;
-    k++;
-  }
-  return s;
-}
-/* Humo (smkParts/smkPos de 07-particles): por bocanada, ranura,
-   posición y 12 campos: vx,vy,vz, edad, edadMáx, tamaño, crecimiento,
-   tono, tonoFinal, pico, giroVel, giro. Activa = edad < edadMáx. */
-function dvrSnapSmk(){
-  const {start,count}=smkGeo.drawRange,end=start+count;
-  let n=0; for(let i=start;i<end;i++)if(smkParts[i].max>0&&smkParts[i].life<smkParts[i].max)n++;
-  const s={n,idx:new Uint16Array(n),pos:new Float32Array(n*3),dat:new Float32Array(n*12),cursor:smkCursor};
-  let k=0;
-  for(let i=start;i<end;i++){
-    const p=smkParts[i]; if(!(p.max>0&&p.life<p.max))continue;
-    s.idx[k]=i; s.pos[k*3]=smkPos[i*3]; s.pos[k*3+1]=smkPos[i*3+1]; s.pos[k*3+2]=smkPos[i*3+2];
-    const d=k*12;
-    s.dat[d]=p.vx; s.dat[d+1]=p.vy; s.dat[d+2]=p.vz; s.dat[d+3]=p.life; s.dat[d+4]=p.max; s.dat[d+5]=p.size;
-    s.dat[d+6]=p.grow; s.dat[d+7]=p.shade; s.dat[d+8]=p.shadeEnd; s.dat[d+9]=p.peak; s.dat[d+10]=p.spin; s.dat[d+11]=p.rot;
-    k++;
-  }
-  return s;
-}
-/* Olas (WaterBody.h/hp de 04-scene): por cuerpo, las celdas con
-   ola visible (|h| o |hp| > 0,0001 = 0,1 mm) con su h y hp, más el
-   temporizador de actividad y el acumulador del paso de onda, para
-   que al reanudar en vivo la superficie siga ondulando desde ahí. */
-function dvrSnapWaves(){
-  return waterBodies.map(b=>{
-    const cached=b.waveSnapshot;
-    if(cached){
-      if(cached.active===b.active&&cached.acc===b.acc)return cached;
-      return b.waveSnapshot={...cached,active:b.active,acc:b.acc};
-    }
-    let n=0; const h=b.h, hp=b.hp;
-    for(let k=0;k<h.length;k++)if(h[k]>1e-4||h[k]<-1e-4||hp[k]>1e-4||hp[k]<-1e-4)n++;
-    const s={n,idx:new Int32Array(n),h:new Float32Array(n),hp:new Float32Array(n),active:b.active,acc:b.acc};
-    let j=0;
-    for(let k=0;k<h.length;k++)if(h[k]>1e-4||h[k]<-1e-4||hp[k]>1e-4||hp[k]<-1e-4){ s.idx[j]=k; s.h[j]=h[k]; s.hp[j]=hp[k]; j++; }
-    b.waveSnapshot=s;
-    return s;
-  });
-}
-/* Aspecto de UNA partícula de salpicadura, re-derivado con las
-   mismas fórmulas del final de stepParticles (07-particles) a
-   partir de su estado dinámico ya restaurado: alpha, tamaño
-   (la niebla crece con la edad), giro y estiramiento por ranura. */
-function dvrFxRender(i,p){
-  const remain=p.life/p.maxLife, age=1-remain, fadeIn=Math.min(1,age/0.05);
-  pRot[i]=p.rot; pStretch[i]=0; pSize[i]=p.size;
-  if(p.kind===1){ pAlpha[i]=p.alpha0*fadeIn*Math.min(1,remain/0.32); pStretch[i]=p.vy<0?clamp(-p.vy*0.06,0,0.65):clamp(p.vy*0.02,0,0.2); }
-  else if(p.kind===2){ pAlpha[i]=p.alpha0*fadeIn*remain; }
-  else if(p.kind===3){ pAlpha[i]=p.alpha0*fadeIn*Math.min(1,remain/0.45); pStretch[i]=clamp(Math.hypot(p.vx,p.vy,p.vz)*0.10,0.3,1.5); }
-  else if(p.kind===4){ pAlpha[i]=p.alpha0*fadeIn*Math.pow(remain,1.2); pSize[i]=p.size*(1+age*1.7); }
-  else { pAlpha[i]=p.alpha0*fadeIn*Math.min(1,remain/0.14); }
-}
-/* Aspecto de UNA bocanada de humo, re-derivado con las fórmulas
-   de stepSmoke a partir de su estado restaurado. */
-function dvrSmkRender(i,p){
-  const t=clamp(p.life/p.max,0,1);
-  smkSize[i]=p.size+p.grow*p.life;
-  smkAlpha[i]=p.peak*Math.min(1,t/0.15)*Math.pow(1-t,1.25);
-  smkShade[i]=p.shade+(p.shadeEnd-p.shade)*t;
-  smkRot[i]=p.rot;
 }
 /* ---------------- CAPTURA (solo en vivo) ---------------- */
 function dvrGridDelta(grid,previous,blocks){
@@ -446,7 +327,8 @@ function dvrCapture(){
   const detailed=((crushMotion&&simTime-crushMotion.time<crushMotion.duration+0.07)||
     (lastContactDetail<=simTime&&simTime-lastContactDetail<0.14));
   if(dvr.frames.length&&elapsed<1/DVR_FPS-1e-4){
-    if(!detailed||elapsed<1/120-1e-4)return;
+    const interval=slowMo.active?1/120:1/60;
+    if(!detailed||elapsed<interval-1e-4)return;
     const credit=Math.min(18,detailBudget.credit+3*Math.max(0,simTime-detailBudget.time));
     if(credit<1)return;
     detailBudget.credit=credit-1;detailBudget.time=simTime;
@@ -462,7 +344,7 @@ function dvrCapture(){
   if(dvr.grpKey&&gk!==dvr.grpKey&&dvr.capSpec===specKey)dvrResetHistory();
   dvr.grpKey=gk; dvr.capSpec=specKey;
   dvr.lastCap=simTime;
-  const fr={t:simTime,specKey};
+  const fr={t:simTime,specKey,tyreMarkStart,tyreMarkEnd,weather:captureWeather()};
   /* Grillas por delta contra la captura anterior (ver cabecera) */
   if(!dvr.prev){
     dvr.prev=DVR_GRIDS.map(a=>a.slice());
@@ -475,11 +357,16 @@ function dvrCapture(){
   fr.car={px:C.pos.x,py:C.pos.y,pz:C.pos.z,qx:C.quat.x,qy:C.quat.y,qz:C.quat.z,qw:C.quat.w,
     vx:C.vel.x,vy:C.vel.y,vz:C.vel.z,wx:C.angVel.x,wy:C.angVel.y,wz:C.angVel.z,
     rpm:C.rpm,gear:C.gear,asleep:!!C.asleep,drowned:!!C.drowned,flood:C.flood||0,bodyMud:C.bodyMud||0,
+    shift:C.shiftT||0,engineLoad:C.engineLoad||0,engineCut:C.engineCut||0,
+    engineOverrun:C.engineOverrun||0,gearboxRPM:C.gearboxRPM||0,
+    ignition:C.ignition,beam:C.beam,hazards:C.hazards,rainLamp:C.rainLamp,
+    parkingBrake:C.parkingBrake,pitLimiter:C.pitLimiter,braking:C.braking,
     dead:!!C.engineDead,pinned:!!C.pinned,sf:C._speedFwd||0,beta:C._beta||0,torq:C._torquePerWheel||0,
     avgSink:C._avgSink||0,maxRut:C._maxRut||0,anyW:!!C._anyWater,maxWD:maxWaterDepth,stuck:stuckTimer,
     ct:C._centerTerrain?{name:C._centerTerrain.name,sub:C._centerTerrain.sub,zone:C._centerTerrain.zone,moist:C._centerTerrain.moist}:null};
   fr.wheels=C.wheels.map(w=>({corner:w.corner,pressure:w.pressure??1,lastStrike:w.lastStrike,om:w.omega,comp:w.compression,spin:w.spinVis,steer:w.steer,health:w.health,
     damper:w.damper,lost:!!w.lost,mud:w.mud||0,sink:w.sink,load:w.load,slip:w.slip,ct:!!w.contact,
+    temp:w.temperature,slide:w.tyreSlide||0,rho:w.rho||0,angle:w.slipAngle||0,water:w.waterDepth||0,zone:w.terrain?.zone,
     dig:w.dig||0,sinkS:w.sinkS,loadF:w.loadF,gy:w.groundY,hx:w.hx,hz:w.hz,airT:w.airT||0}));
   fr.hp={}; for(const k in hp)fr.hp[k]=hp[k];
   fr.dents=dents.map(d=>({px:d.p.x,py:d.p.y,pz:d.p.z,dx:d.d.x,dy:d.d.y,dz:d.d.z,depth:d.depth,r:d.r,seed:d.seed}));
@@ -507,7 +394,7 @@ function dvrCapture(){
   fr.floodList=dvr.floodSnap; fr.floodPending=floodPending;
   /* Efectos COMPLETOS del instante: salpicaduras, humo y olas —
      el rebobinado los devuelve tal como estaban (ver cabecera). */
-  fr.fx=dvrSnapFx(); fr.smk=dvrSnapSmk(); fr.waves=dvrSnapWaves();
+  replayEffects.capture(fr);
   fr.bayMesh=vehMesh.grp.children.find(o=>o.userData.engineBay)||null;
   /* Cortes de chapa: instantánea compartida que solo se renueva
      cuando cambian (dentVersion / piezas), no en cada captura. */
@@ -539,7 +426,8 @@ function dvrResetHistory(){
   replayRiverList=null;
   dvr.floodVersion=-1; dvr.floodSnap=null; dvr.bodySnaps=null; dvr.prevWakes=null;
   dvr.appliedCuts=null; dvr.appliedScr=null;
-  dvr.gridBase=-1; dvr.partial=null; dvr.appliedIdx=-999; dvr.appliedDentSig=null; dvr.waveTouched=null;
+  dvr.gridBase=-1; dvr.partial=null; dvr.appliedIdx=-999; dvr.appliedDentSig=null;
+  replayEffects.reset();
   timeCtl.cursor=-1; timeCtl.playPos=0;
   if(timeCtl.mode!=='live')timeCtl.mode='live';
   syncTimeUI();
@@ -629,6 +517,7 @@ function dvrApplyDiscrete(fr,idx){
   if(idx===dvr.appliedIdx)return;
   detailBudget.time=fr.t;lastContactDetail=-Infinity;
   dvr.appliedIdx=idx;
+  showTyreMarks(fr.tyreMarkStart,fr.tyreMarkEnd);
   /* Si la captura es de OTRO vehículo (se grabó antes/después de un
      cambio en caliente), la malla vigente pasa a ser la de ESE
      instante: se reconstruye en el sitio (13-ui) ANTES de aplicar
@@ -658,6 +547,7 @@ function dvrApplyDiscrete(fr,idx){
     if(ms.length===fr.cutsSnap.list.length)ms.forEach((m,i)=>{
       const c=fr.cutsSnap.list[i];
       if(c)m.userData.cut=new Map(c); else if(m.userData.cut)m.userData.cut.clear();
+      invalidateBodyContact();
     });
   }
   const bay=vehMesh.grp.children.find(o=>o.userData.engineBay)||null;
@@ -693,7 +583,7 @@ function dvrApplyDiscrete(fr,idx){
       BODIES.splice(i,1);
       const di=debris.indexOf(o); if(di>=0)debris.splice(di,1);
       const oi=obstacles.indexOf(o); if(oi>=0)obstacles.splice(oi,1);
-      if(typeof rockGrab!=='undefined'&&rockGrab.rock===o){ rockGrab.active=false; rockGrab.pointerId=-1; rockGrab.rock=null; }
+      if(bodyGrab.body===o)releaseBodyGrab();
       scene.remove(o.mesh);
       if(o.rock)o.mesh.geometry.dispose();
     }
@@ -763,151 +653,6 @@ function dvrApplyDiscrete(fr,idx){
   }
   warm.clear(); // el warm-start del solver no cruza de un instante a otro
 }
-/* ---- Efectos restaurados: salpicaduras, humo y olas --------------
-   Se aplican desde dvrApplyContinuous en CADA busca (también con
-   a=0): la membresía (qué partículas existían) la manda la captura
-   MÁS CERCANA y los valores continuos (posición, velocidad, vida,
-   altura de ola) se interpolan entre las dos capturas vecinas —
-   una partícula presente en ambas vuela suave hacia atrás; una
-   que nació o murió entre capturas aparece/desaparece en el punto
-   medio, igual que los booleanos del coche. Al quedar restaurados
-   el objeto dinámico COMPLETO (velocidad, vida, gravedad), si el
-   jugador reanuda en vivo desde el pasado (play), stepParticles y
-   stepSmoke siguen su curso desde ese estado exacto. */
-function dvrApplyFx(sA,sB,a){
-  const B=sB||sA; if(B===sA)a=0;
-  const N=a<0.5?sA:B;
-  // Los índices se capturan en orden ascendente. Recorrer la otra captura
-  // una sola vez conserva la interpolación cuando un efecto nace o termina.
-  const other=N===sA?B:sA;
-  let cursor=0;
-  // Tras una restauración consecutiva las ranuras externas ya están limpias.
-  const range=pGeo.drawRange;
-  const first=pGeo.userData.replayClean?range.start:0;
-  const end=pGeo.userData.replayClean?range.start+range.count:PMAX;
-  for(let i=first;i<end;i++){ parts[i].life=0; pAlpha[i]=0; pPos[i*3+1]=-50; }
-  const L=(x,y)=>a<=0?x:(a>=1?y:x+(y-x)*a);
-  for(let k=0;k<N.n;k++){
-    const i=N.idx[k], p=parts[i], dN=k*12;
-    while(cursor<other.n&&other.idx[cursor]<i)cursor++;
-    const match=cursor<other.n&&other.idx[cursor]===i?cursor:-1;
-    const ka=N===sA?k:match,kb=N===sA?match:k;
-    const oA=ka*12,oB=kb*12;
-    const pick=(f)=>{ // campo f: interpola si la partícula está en ambas capturas; si no, el de la cercana
-      if(oA>=0&&oB>=0)return L(sA.dat[oA+f],B.dat[oB+f]);
-      return N.dat[dN+f];
-    };
-    if(match<0){pPos[i*3]=N.pos[k*3];pPos[i*3+1]=N.pos[k*3+1];pPos[i*3+2]=N.pos[k*3+2];}
-    else {
-      pPos[i*3]=L(sA.pos[ka*3],B.pos[kb*3]); pPos[i*3+1]=L(sA.pos[ka*3+1],B.pos[kb*3+1]); pPos[i*3+2]=L(sA.pos[ka*3+2],B.pos[kb*3+2]); }
-    const hex=N.hex[k];
-    // La captura empaqueta directamente los canales que usa el shader.
-    pCol[i*3]=((hex>>>16)&255)/255;pCol[i*3+1]=((hex>>>8)&255)/255;pCol[i*3+2]=(hex&255)/255;
-    p.vx=pick(0); p.vy=pick(1); p.vz=pick(2); p.life=pick(3); p.maxLife=pick(4); p.g=pick(5);
-    p.kind=N.dat[dN+6]; p.size=pick(7); p.rot=pick(8); p.rotV=N.dat[dN+9]; p.alpha0=N.dat[dN+10]; p.w=N.dat[dN+11]>0.5;
-    pKind[i]=p.kind+(p.w?8:0);
-    updateSprayVelocity(i,p);dvrFxRender(i,p);
-  }
-  pCursor=N.cursor;
-  restoreEffectRange(pGeo,pGeoBuffers,N);
-}
-function dvrApplySmk(sA,sB,a){
-  const B=sB||sA; if(B===sA)a=0;
-  const N=a<0.5?sA:B;
-  // Los índices se capturan en orden ascendente. Recorrer la otra captura
-  // una sola vez conserva la interpolación cuando un efecto nace o termina.
-  const other=N===sA?B:sA;
-  let cursor=0;
-  // Tras una restauración consecutiva las ranuras externas ya están limpias.
-  const range=smkGeo.drawRange;
-  const first=smkGeo.userData.replayClean?range.start:0;
-  const end=smkGeo.userData.replayClean?range.start+range.count:SMK_MAX;
-  for(let i=first;i<end;i++){ const p=smkParts[i]; p.life=1; p.max=0; smkAlpha[i]=0; smkPos[i*3+1]=-999; }
-  const L=(x,y)=>a<=0?x:(a>=1?y:x+(y-x)*a);
-  for(let k=0;k<N.n;k++){
-    const i=N.idx[k], p=smkParts[i], dN=k*12;
-    while(cursor<other.n&&other.idx[cursor]<i)cursor++;
-    const match=cursor<other.n&&other.idx[cursor]===i?cursor:-1;
-    const ka=N===sA?k:match,kb=N===sA?match:k;
-    const oA=ka*12,oB=kb*12;
-    const pick=(f)=>{
-      if(oA>=0&&oB>=0)return L(sA.dat[oA+f],B.dat[oB+f]);
-      return N.dat[dN+f];
-    };
-    if(oA>=0&&oB>=0){ smkPos[i*3]=L(sA.pos[ka*3],B.pos[kb*3]); smkPos[i*3+1]=L(sA.pos[ka*3+1],B.pos[kb*3+1]); smkPos[i*3+2]=L(sA.pos[ka*3+2],B.pos[kb*3+2]); }
-    else {smkPos[i*3]=N.pos[k*3];smkPos[i*3+1]=N.pos[k*3+1];smkPos[i*3+2]=N.pos[k*3+2];}
-    p.vx=pick(0); p.vy=pick(1); p.vz=pick(2); p.life=pick(3); p.max=pick(4); p.size=pick(5);
-    p.grow=N.dat[dN+6]; p.shade=N.dat[dN+7]; p.shadeEnd=N.dat[dN+8]; p.peak=N.dat[dN+9]; p.spin=N.dat[dN+10]; p.rot=pick(11);
-    dvrSmkRender(i,p);
-  }
-  smkCursor=N.cursor;
-  restoreEffectRange(smkGeo,smkGeoBuffers,N);
-}
-function restoreEffectRange(geometry,attributes,snapshot){
-  const range=geometry.drawRange,oldFirst=range.start,oldEnd=oldFirst+range.count;
-  const count=snapshot.n,first=count?snapshot.idx[0]:0,end=count?snapshot.idx[count-1]+1:0;
-  geometry.userData.replayClean=true;
-  geometry.setDrawRange(first,end-first);
-  const dirtyFirst=oldEnd>oldFirst?(count?Math.min(oldFirst,first):oldFirst):first;
-  const dirtyEnd=Math.max(oldEnd>oldFirst?oldEnd:0,end);
-  if(dirtyEnd>dirtyFirst)for(const attr of attributes)markBufferRange(attr,dirtyFirst,dirtyEnd-1);
-}
-/* Olas interpoladas: la unión de celdas de A y B se reescribe en
-   cada busca (las que la aplicación anterior había tocado se
-   limpian primero, vía dvr.waveTouched); una celda ausente en una
-   captura vale 0 en ese extremo — la ola nace y muere fundida, sin
-   saltos. El temporizador de actividad sale de la captura cercana:
-   al reanudar en vivo, WaterBody.step sigue desde ese estado. */
-// Las normales leen los dos vecinos inmediatos. En una costura el mismo
-// vértice está duplicado en ambas franjas de dibujo.
-function markReplayWaveStrip(b,k){
-  const x=k%b.nx,w=b.stripWidth,last=b.parts.length-1;
-  const first=Math.min(last,Math.max(0,Math.floor((x-2)/w)));
-  const end=Math.min(last,Math.floor((x+1)/w));
-  b.parts[first].dirty=true;b.parts[end].dirty=true;
-}
-function dvrApplyWaves(wA,wB,a){
-  const B=wB||wA; if(B===wA)a=0;
-  const N=a<0.5?wA:B;
-  const L=(x,y)=>a<=0?x:(a>=1?y:x+(y-x)*a);
-  if(!dvr.waveTouched)dvr.waveTouched=waterBodies.map(()=>[]);
-  waterBodies.forEach((b,bi)=>{
-    const sA=wA?wA[bi]:null, sB=wB?wB[bi]:null, sN=N?N[bi]:null;
-    if(!sA||!sN)return;
-    b.waveSnapshot=null;
-    const touched=dvr.waveTouched[bi];
-    // Se puede conservar la malla si las dos capturas y el dibujo anterior
-    // están en reposo. Una orilla editada o un regreso del vivo la invalidan.
-    if(b.replayingWaves&&b.replayFlat&&!sA.n&&!sB?.n&&!touched.length&&
-       !b.parts.some(p=>p.dirty||p.shoreDirty)){
-      b.active=sN.active;b.acc=sN.acc;return;
-    }
-    const partial=b.replayingWaves&&!b.replayAll;
-    b.replayAll=false;
-    if(!b.replayingWaves){b.h.fill(0);b.hp.fill(0);b.replayingWaves=true;}
-    b.awake.fill(0); b.hn.fill(0);
-    for(const k of touched){markReplayWaveStrip(b,k); b.h[k]=0; b.hp[k]=0; }
-    touched.length=0;
-    // Las capturas guardan índices crecientes. Un recorrido combinado restaura
-    // la unión, incluidas las ondas que nacen o desaparecen entre fotogramas.
-    let ia=0,ib=0;
-    const countB=sB?sB.n:0;
-    while(ia<sA.n||ib<countB){
-      const ka=ia<sA.n?sA.idx[ia]:Infinity;
-      const kb=ib<countB?sB.idx[ib]:Infinity;
-      const k=Math.min(ka,kb);
-      b.h[k]=L(ka===k?sA.h[ia]:0,kb===k?sB.h[ib]:0);
-      b.hp[k]=L(ka===k?sA.hp[ia]:0,kb===k?sB.hp[ib]:0);
-      if(ka===k)ia++;
-      if(kb===k)ib++;
-      markReplayWaveStrip(b,k);touched.push(k);
-    }
-    for(const k of touched)b.awake[Math.min(b.awake.length-1,Math.floor((k%b.nx)/b.stripWidth))]=1;
-    b.active=sN.active; b.acc=sN.acc;
-    b.upload(true,partial);
-    b.replayFlat=!touched.length;
-  });
-}
 /* ---- Estado CONTINUO interpolado ---------------------------------
    Todo lo que se mueve de forma continua entre dos capturas
    adyacentes A (índice i) y B (i+1), con fracción a∈[0,1]:
@@ -919,6 +664,7 @@ function dvrApplyWaves(wA,wB,a){
    (a<0,5 → A; si no, B). Con a=0 el resultado es A exacto. */
 const _dvrQA=new THREE.Quaternion(), _dvrQB=new THREE.Quaternion();
 function dvrApplyContinuous(frA,frB,a){
+  restoreWeather(frA.weather,frB?.weather,a);
   const B=frB||frA; if(B===frA)a=0;
   const L=(x,y)=>a<=0?x:(a>=1?y:x+(y-x)*a), N=a<1?frA:B; // N = captura cercana (discretos sueltos)
   simTime=L(frA.t,B.t); stuckTimer=N.car.stuck; isStuck=false;
@@ -928,6 +674,10 @@ function dvrApplyContinuous(frA,frB,a){
   C.quat.copy(_dvrQA); if(a>0)C.quat.slerp(_dvrQB,a);
   C.vel.set(L(s.vx,sB.vx),L(s.vy,sB.vy),L(s.vz,sB.vz)); C.angVel.set(L(s.wx,sB.wx),L(s.wy,sB.wy),L(s.wz,sB.wz));
   C.rpm=L(s.rpm,sB.rpm); C.gear=sn.gear; C.asleep=sn.asleep; C.drowned=sn.drowned; C.flood=L(s.flood,sB.flood);
+  C.shiftT=L(s.shift,sB.shift);C.engineLoad=L(s.engineLoad,sB.engineLoad);C.engineCut=L(s.engineCut,sB.engineCut);
+  C.engineOverrun=L(s.engineOverrun,sB.engineOverrun);C.gearboxRPM=L(s.gearboxRPM,sB.gearboxRPM);
+  C.ignition=sn.ignition??true;C.beam=sn.beam??0;C.hazards=!!sn.hazards;C.rainLamp=!!sn.rainLamp;
+  C.parkingBrake=!!sn.parkingBrake;C.pitLimiter=!!sn.pitLimiter;C.braking=!!sn.braking;
   C.bodyMud=L(s.bodyMud,sB.bodyMud); C.engineDead=sn.dead; C.pinned=sn.pinned; C.pinT=0; C.restT=0;
   C._speedFwd=L(s.sf,sB.sf); C._beta=L(s.beta,sB.beta); C._torquePerWheel=L(s.torq,sB.torq); C._avgSink=L(s.avgSink,sB.avgSink);
   C._maxRut=L(s.maxRut,sB.maxRut); C._anyWater=sn.anyW; maxWaterDepth=L(s.maxWD,sB.maxWD);
@@ -938,6 +688,9 @@ function dvrApplyContinuous(frA,frB,a){
     setCorner(w,h.corner||healthyCorner);w.pressure=L(f.pressure,g.pressure);w.lastStrike=h.lastStrike;
     w.omega=L(f.om,g.om); w.compression=L(f.comp,g.comp); w.spinVis=L(f.spin,g.spin); w.steer=L(f.steer,g.steer); w.health=L(f.health,g.health);
     w.damper=L(f.damper,g.damper); w.lost=h.lost; w.mud=L(f.mud,g.mud); w.sink=L(f.sink,g.sink); w.load=L(f.load,g.load); w.slip=L(f.slip,g.slip);
+    w.temperature=L(f.temp,g.temp);w.thermalGrip=tyreTemperatureGrip(w.temperature,tire.thermal);
+    w.tyreSlide=L(f.slide,g.slide);w.rho=L(f.rho,g.rho);w.slipAngle=L(f.angle,g.angle);w.waterDepth=L(f.water,g.water);
+    w.terrain=replayTyreSurfaces[h.zone]||replayTyreSurfaces.dirt;
     w.contact=h.ct; w.dig=L(f.dig,g.dig); w.sinkS=L(f.sinkS,g.sinkS); w.loadF=L(f.loadF,g.loadF); w.groundY=L(f.gy,g.gy); w.hx=L(f.hx,g.hx); w.hz=L(f.hz,g.hz);
     w.airT=L(f.airT,g.airT); w.landVy=undefined; w.aLag=undefined; w.lastX=undefined; w.skidX=undefined;
   });
@@ -957,9 +710,7 @@ function dvrApplyContinuous(frA,frB,a){
   for(const b of B.bodies){ if(seen.has(b.o)||!BODIES.includes(b.o))continue; put(b,b); }
   /* Efectos del mundo: salpicaduras, humo y olas también viajan
      en el tiempo, interpolados como el resto del continuo. */
-  if(frA.fx)dvrApplyFx(frA.fx,B.fx,a);
-  if(frA.smk)dvrApplySmk(frA.smk,B.smk,a);
-  if(frA.waves)dvrApplyWaves(frA.waves,B.waves,a);
+  replayEffects.restore(frA,B,a);
 }
 /* Mueve la posición de reproducción a `pos` FRACCIONARIA:
    1) grillas a la base entera i = ⌊pos⌋ por deltas, más la
@@ -1077,7 +828,7 @@ function dvrScrub(rawDt){
 /* (Las partículas y el humo ya NO se limpian al salir del vivo:
    están grabados en cada captura y la busca los restaura tal como
    estaban en ese instante — congelados en la pausa, viajando hacia
-   atrás al rebobinar. Ver dvrSnapFx/dvrApplyFx.) */
+   atrás al rebobinar. Ver 15-replay-effects.) */
 /* ---------------- MODOS Y CONTROLES ---------------- */
 function setTimeMode(m){
   if(timeCtl.mode===m){ syncTimeUI(); return; }
@@ -1097,11 +848,11 @@ function setTimeMode(m){
   /* Un agarre en curso no cruza al pasado: se suelta. */
   if(m!=='live'){
     if(typeof carGrab!=='undefined'){carGrab.active=false;carGrab.pointerId=-1;}
-    if(typeof rockGrab!=='undefined'){rockGrab.active=false;rockGrab.pointerId=-1;rockGrab.rock=null;}
+    if(bodyGrab.body)releaseBodyGrab();
     if(typeof _cv!=='undefined')_cv.style.cursor='';
   }
   if(m==='live'||m==='paused'){ timeCtl.holdDir=0; timeCtl.holdT=0; } // la rampa solo vive durante un mantener apretado
-  if(m==='live')rewindOrigin=null;
+  if(m==='live'){rewindOrigin=null;showTyreMarks(tyreMarkStart,tyreMarkEnd);}
   timeCtl.mode=m;
   syncTimeUI();
 }
@@ -1131,6 +882,7 @@ function dvrPlayLive(){
   const head=timeHead(), pos=clamp(timeCtl.playPos,0,head);
   if(pos>=head-1e-9){ setTimeMode('live'); return; } // en el presente: vivo normal, historia intacta
   dvrSeekFloat(pos); // el estado exacto (interpolado) queda aplicado: coche, terreno, agua, efectos
+  branchTyreMarks();
   /* El futuro grabado se sobrescribe: sus EVENTOS DE AUDIO
      también se descartan (10-audio), o un rebobinado futuro
      sonaría choques de una línea temporal que ya no existe. */
@@ -1239,94 +991,3 @@ function startTimeFwd(){
 function stopTimeScrub(dir){
   if(timeCtl.mode===dir)setTimeMode('paused'); // pausa en el punto exacto alcanzado (setTimeMode limpia la rampa)
 }
-/* ---------------- UI ---------------- */
-const fmtSeg=v=>v.toFixed(1).replace('.',',')+' s';
-let _timeUiKey='';
-function syncTimeUI(){
-  const mode=timeCtl.mode, head=timeHead(), cur=timeCtl.cursor;
-  updateHourglass(); // la arena refleja el presupuesto vivo en CADA llamada, tambien entre cambios de clave (dvrScrub llama por cuadro durante el recorrido)
-  const off=timeOffset(), atPresent=cur>=head, hasPast=timeCtl.playPos>timeMinPosF()+1e-4&&dvr.frames.length>1;
-  const key=mode+'|'+cur+'|'+head+'|'+off.toFixed(1)+'|'+(dvr.frames.length?dvr.frames[dvr.frames.length-1].t.toFixed(0):'');
-  if(key===_timeUiKey)return;
-  _timeUiKey=key;
-  const rec=dvr.frames.length>1?dvr.frames[head].t-dvr.frames[0].t:0;
-  let line='';
-  const holdRate=(mode==='rewind'&&timeCtl.holdDir===-1)||(mode==='forward'&&timeCtl.holdDir===1)?scrubRate():1;
-  const rateTxt=holdRate>1.02?(' · ×'+holdRate.toFixed(1).replace('.',',')):'';
-  if(mode==='paused')line=atPresent?'Pausa':'En el pasado · −'+fmtSeg(off);
-  else if(mode==='rewind')line='Rebobinando'+rateTxt+' · −'+fmtSeg(off);
-  else if(mode==='forward')line='Volviendo al presente'+rateTxt+' · −'+fmtSeg(off);
-  const hud=$('timeLine');
-  /* El texto va al span #timeLineTxt: el #timeLine lleva el icono
-     de pausa SVG dibujado (como los demás botones, nada de emoji)
-     y un textContent sobre el contenedor lo borraría. */
-  if(hud){ hud.style.display=line?'block':'none'; const tx=$('timeLineTxt'); if(tx)tx.textContent=line; else if(line)hud.textContent=line; }
-  const st=$('timeState');
-  if(st)st.textContent=mode==='live'?('● En vivo · grabando ('+fmtSeg(Math.max(0,rec))+' de historia)')
-    :mode==='paused'?(atPresent?'Pausa en el presente':'Pausa en el pasado · −'+fmtSeg(off)+' del presente · play reanuda EN VIVO desde ahí y sobrescribe el futuro grabado')
-    :mode==='rewind'?('Rebobinando · −'+fmtSeg(off))
-    :('Volviendo al presente · −'+fmtSeg(off));
-  const setBtn=(id,on,dis,pressed)=>{
-    const b=$(id); if(!b)return;
-    b.classList.toggle('on',!!on);
-    b.classList.toggle('dis',!!dis);
-    b.setAttribute('aria-pressed',on?'true':'false');
-    if(dis)b.setAttribute('aria-disabled','true'); else b.removeAttribute('aria-disabled');
-  };
-  setBtn('tPause',mode==='paused',false);
-  setBtn('btnTimePause',mode==='paused',false);
-  setBtn('tRew',mode==='rewind',!hasPast&&mode!=='rewind');
-  setBtn('btnTimeRew',mode==='rewind',!hasPast&&mode!=='rewind');
-  setBtn('tFwd',mode==='forward',atPresent);
-  setBtn('btnTimeFwd',mode==='forward',atPresent);
-  /* Los botones de pausa/play llevan ICONOS SVG (pausa/play), no
-     texto: la clase .on que setBtn ya puso (pausado = .on) es la
-     que muestra el icono de play y oculta el de pausa vía CSS, y
-     en el botón del panel solo cambia la etiqueta de texto. Nada
-     de textContent sobre el botón: borraría los SVG. */
-  const pb2=$('btnTimePause'); if(pb2){ const lb=pb2.querySelector('.lbl'); if(lb)lb.textContent=(mode==='paused'?'Reanudar':'Pausa'); }
-}
-/* --- Cableado de los controles ------------------------------------
-   Pausa/Play de la botonera: bindTapBtn (13-ui) — pointerdown
-   multitáctil, responde con otro dedo en un pedal. El del panel
-   queda con click, como los demás controles de panel.
-   Rebobinar/Avanzar: bindHoldBtn — MANTENER APRETADO con Pointer
-   Events y pointerId propio (toque largo en el móvil y mouse en
-   escritorio por el mismo camino): pointerdown arranca el
-   recorrido, pointerup/cancel/captura perdida lo frena y pausa
-   en el punto exacto. Cada botón guarda si SU contacto llegó a
-   poner el modo en marcha (live): soltar un botón que no arrancó
-   nada nunca pausa un play en curso. La captura de puntero es
-   por botón y por dedo, así el dedo que mantiene ⏪ no interfiere
-   con el que acelera ni con el que toca ⏸. */
-if(typeof bindTapBtn==='function')bindTapBtn('tPause',()=>toggleTimePause());
-else wire('tPause','onclick',()=>toggleTimePause());
-wire('btnTimePause','onclick',()=>toggleTimePause());
-function bindHoldBtn(id,dir,start){
-  const el=$(id); if(!el)return;
-  el.style.touchAction='none';
-  let pid=null, live=false;
-  el.addEventListener('pointerdown',e=>{
-    e.preventDefault(); e.stopPropagation();
-    if(pid!==null)return;
-    pid=e.pointerId;
-    try{el.setPointerCapture(pid);}catch(_){}
-    start();
-    live=(timeCtl.mode===dir);
-  });
-  const end=e=>{
-    if(pid===null||e.pointerId!==pid)return;
-    pid=null;
-    if(live)stopTimeScrub(dir);
-    live=false;
-  };
-  el.addEventListener('pointerup',end);
-  el.addEventListener('pointercancel',end);
-  el.addEventListener('lostpointercapture',end);
-  el.addEventListener('contextmenu',e=>e.preventDefault());
-}
-bindHoldBtn('tRew','rewind',startTimeRew);
-bindHoldBtn('btnTimeRew','rewind',startTimeRew);
-bindHoldBtn('tFwd','forward',startTimeFwd);
-bindHoldBtn('btnTimeFwd','forward',startTimeFwd);
-syncTimeUI();

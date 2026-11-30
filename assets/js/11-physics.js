@@ -10,6 +10,21 @@ function pointVelocity(out,r){ return out.copy(car.angVel).cross(lever.copy(r).s
 /* Normalised tyre curve: peak = 1 at rho = 1, mild fall-off when sliding */
 /* (tyre curve now lives in the VEHICLE DYNAMICS MODULE: VD.tyreForces) */
 const isMudZone=z=>z==='mud'||z==='mudShallow'||z==='mudDeep'||z==='wetmud';
+const isPavement=z=>z==='asphalt'||z==='cement';
+// Q = ancho × velocidad × profundidad. El caudal del dibujo escala con
+// la rotación, por lo que su profundidad efectiva se deriva a 300 km/h.
+function raceWetGrip(compound,depth,speed,pressure,width){
+  if(depth<=0)return 1;
+  const drained=compound.race.drain/(width*(300/3.6));
+  const residual=Math.max(0,depth-drained);
+  const threshold=28*Math.sqrt(clamp(pressure,.52,1.1));
+  const lift=sstep(.0007,.008,residual)*sstep(threshold,threshold+26,speed);
+  const wet=sstep(0,.0045,residual+.25*depth);
+  return (1-compound.filmLoss*wet)*(1-.9*lift);
+}
+function tyreContactWater(terrain,groundY,normal){
+  return Math.max(weatherFilm(terrain.zone,normal),terrain.waterY-groundY||0);
+}
 
 const PROBES=[-50,-25,25,50].map(a=>[Math.sin(a*Math.PI/180),Math.cos(a*Math.PI/180)]);
 const _wq=new THREE.Quaternion(), _wl=V3(), _wdl=V3(); // wall-impact scratch temps (Pass 2)
@@ -20,13 +35,18 @@ function tyreArea(radius,depth){
   return radius*radius*Math.acos(clamp(h/radius,-1,1))-h*Math.sqrt(Math.max(0,radius*radius-h*h));
 }
 const _wheelWater={},_hullWater={},_intakeWater={};
+const _airRelative=V3();
+const _upNormal=V3(0,1,0),_dryWater={level:-Infinity,bed:-Infinity,vx:0,vz:0,depth:0,body:null};
 function physicsStep(dt){
   ensureSpec(); // red de seguridad (08): un spec roto se cura acá, nunca congela el bucle
   for(const w of car.wheels)if(w.corner?.leak&&!w.lost&&damageOn&&(w.pressure??1)>0){
     w.pressure=Math.max(0,(w.pressure??1)-w.corner.leak*dt);
     car.asleep=false;car.restT=0;
   }
-  collectTyreSolids();
+  car.braking=input.brake>.05;
+  const powered=enginePowered();
+  const handbrake=hasParkingBrake()&&(input.handbrake||car.parkingBrake);
+  if(!car.asleep||car.wheels.some(w=>w.solid?.body))collectTyreSolids();
   stepOil(dt);
   // Si se retira o se mueve un apoyo mientras el coche duerme, vuelve a
   // evaluar la suspensión aunque el conductor no toque el acelerador.
@@ -37,13 +57,29 @@ function physicsStep(dt){
   if(car.asleep&&input.throttle>=0.05){car.asleep=false;car.restT=0;}
   if(typeof carGrab!=='undefined'&&carGrab.active){car.asleep=false;car.restT=0;} // a grabbed car never sleeps
   if(car.asleep){
-    if(input.throttle<0.05){car.vel.set(0,0,0);car.angVel.set(0,0,0);car._speedFwd=0;car.rpm=lerp(car.rpm,car.engineDead?0:850,1-Math.exp(-6*dt));car.wheels.forEach(w=>{w.omega=0;w.slip=0;});stuckTimer=0;isStuck=false;simTime+=dt;solveWorld(dt);return;}
+    if(input.throttle<0.05){
+      car.vel.set(0,0,0);car.angVel.set(0,0,0);car._speedFwd=0;
+      car.rpm=lerp(car.rpm,powered?engineIdleRpm():0,1-Math.exp(-6*dt));
+      car.engineLoad=car.engineCut=car.engineOverrun=car.gearboxRPM=0;
+      for(const w of car.wheels){
+        w.omega=w.slip=w.slipAngle=w.rho=w.tyreSlide=0;
+        if(!w.lost)stepTyreHeat(w,dt,tire.thermal.capacity*tyreWidth(w)/tire.width,0,w.contact,
+          weatherRoadTemperature(w.terrain.zone,w.cn,w.surfaceX,w.surfaceZ),
+          Math.max(w.waterDepth||0,w.contact?tyreContactWater(w.terrain,w.groundY,w.cn):0),
+          0,0,weather.wind.length());
+      }
+      stuckTimer=0;isStuck=false;simTime+=dt;solveWorld(dt);return;
+    }
     car.asleep=false;car.restT=0;
   }
+  if(!indexReady)collectTyreSolids();
   _up.set(0,1,0).applyQuaternion(car.quat);
   _fwd.set(0,0,-1).applyQuaternion(car.quat);
   _right.set(1,0,0).applyQuaternion(car.quat);
   const mass=vehicleMass(), g=9.81;
+  const footprint=Math.hypot(spec.len,spec.wid)*.65+spec.radius+spec.travel;
+  const flatDry=car.pos.x>WORLD/2+footprint&&isFlatApron(car.pos.x,car.pos.z,footprint);
+  const dryRegion=Math.abs(car.pos.x)>WORLD/2+footprint;
   _force.set(0,-mass*g,0); _torque.set(0,0,0);
   /* Mouse grab (12-input): a stiff spring pulls the GRABBED POINT
      (carGrab.local, vehicle space) toward the pointer target, with
@@ -66,19 +102,21 @@ function physicsStep(dt){
   // body-frame inertia: x = pitch (length), y = yaw, z = roll (width)
   const inertia=carInertia();
   const speedFwd=car.vel.dot(_fwd);
+  const airRelative=_airRelative.copy(car.vel).sub(weather.wind),airSpeed=airRelative.length();
   // bent steering pulls toward the damaged side
   /* DYNAMICS MODULE: road-wheel angle from driver input, speed-dependent lock, and counter-steer assist.
      vRight/yawRate use the module's convention (+right). Body side-slip is kept for the HUD. */
   const vRightB=car.vel.dot(_right);
   car._beta=VD.bodySlip(speedFwd,vRightB);
   const targetSteer=VD.steerAngle({steer:input.steer,vFwd:speedFwd,vRight:vRightB,yawRate:-car.angVel.dot(_up),
-    bias:(hpf('izquierda')-hpf('derecha'))*0.05,assist:opts.assist});
+    bias:(hpf('izquierda')-hpf('derecha'))*0.05,assist:opts.assist,setup:spec.steering});
   /* ---- Drivetrain ---- */
   const drivenWheels=car.wheels.filter(w=>driven(w));
   const nDriven=drivenWheels.length;
-  const finalDrive=(spec.gearbox?.final??3.9)*(opts.low&&spec.gearbox?.lowRange!==false?2.6:1);
+  const finalDrive=(spec.gearbox?.final??3.9)*(lowRangeEnabled()?2.6:1);
   const rpmAt=(omega,gear)=>Math.abs(omega)*(gear===-1?3.2:ratios()[gear]||0)*finalDrive*60/(2*Math.PI);
   car.shiftT=Math.max(0,(car.shiftT||0)-dt);
+  const previousGear=car.gear;
   if(transMode==='manual') car.gear=manualGear;
   else if(autoLever==='R') car.gear=-1;
   else if(autoLever==='N') car.gear=0;
@@ -91,46 +129,67 @@ function physicsStep(dt){
       else if(car.gear>1&&(rpmAt(road,car.gear)<spec.redline*0.28||(input.throttle>0.9&&rpmAt(road,car.gear-1)<spec.redline*0.62))){car.gear--;car.shiftT=shiftTime();}
     }
   }
+  if(spec.engineIdle&&transMode==='manual'&&previousGear!==car.gear&&previousGear>0&&car.gear>0)car.shiftT=shiftTime();
   reverse=(car.gear===-1);
   const gearRatio=car.gear===-1?3.2:car.gear===0?0:ratios()[car.gear];
   const totalRatio=gearRatio*finalDrive;
   const drivenOmega=drivenWheels.reduce((a,w)=>a+w.omega,0)/nDriven;
   const rpmWheels=Math.abs(drivenOmega*totalRatio)*60/(2*Math.PI);
-  const rpmTarget=Math.max(gearRatio?rpmWheels:0, 850+input.throttle*(gearRatio?spec.redline*0.35:spec.redline-900));
+  const idle=engineIdleRpm();
+  const rpmTarget=Math.max(gearRatio?rpmWheels:0,idle+input.throttle*(gearRatio?spec.redline*.35:spec.redline-idle-50));
   /* Motor muerto: no hay ralentí — las rpm caen a 0 y ahí quedan
      hasta reparar (el tacómetro del HUD lo muestra tal cual). */
-  if(car.engineDead)car.rpm=Math.max(0,lerp(car.rpm,0,1-Math.exp(-3.5*dt)));
+  if(!powered)car.rpm=Math.max(0,lerp(car.rpm,0,1-Math.exp(-3.5*dt)));
   else car.rpm=clamp(lerp(car.rpm,rpmTarget,1-Math.exp(-14*dt)),750,spec.redline+300);
   const x=clamp((car.rpm-750)/(spec.redline-750),0,1);
-  const limiter=clamp((spec.redline+250-rpmWheels)/250,0,1);
+  const limiter=spec.engineIdle?
+    1-sstep(spec.redline-180,spec.redline+150,Math.max(rpmWheels,car.rpm)):
+    clamp((spec.redline+250-rpmWheels)/250,0,1);
+  const shiftFactor=car.shiftT>shiftTime()*.78?.35:1;
   const dir=reverse?-1:1;
   /* Motor muerto por daño (06-damage) o ahogado: par CERO — el
      acelerador no responde y el coche no se mueve por sus propios
      medios (sí rueda, lo empujan y se lo puede agarrar). */
-  const engTorque=(car.drowned||car.engineDead?0:1)*(0.5+0.5*hpf(engineZone()))*spec.engineTorque*input.throttle*(0.78+0.34*Math.sin(x*Math.PI*0.85))*limiter*(car.shiftT>shiftTime()*.78?0.35:1)*dir;
+  const pitCut=car.pitLimiter&&spec.equipment?.pitSpeed&&gearRatio>0
+    ?sstep(spec.equipment.pitSpeed-1.6,spec.equipment.pitSpeed,Math.max(0,speedFwd)):0;
+  const engTorque=(powered?1-pitCut:0)*(0.5+0.5*hpf(engineZone()))*spec.engineTorque*input.throttle*(0.78+0.34*Math.sin(x*Math.PI*0.85))*limiter*shiftFactor*dir;
   const torquePerWheel=gearRatio?engTorque*totalRatio*0.82/nDriven:0;
   car._torquePerWheel=torquePerWheel;
-  const engBrake=gearRatio&&input.throttle<0.05?spec.engineTorque*0.12*totalRatio*clamp(rpmWheels/spec.redline,0,1)/nDriven:0;
+  const engineBrakeMax=spec.engineTorque*(spec.engineBrakeFactor??.12)*totalRatio;
+  const engBrake=gearRatio&&(!powered||input.throttle<0.05)?engineBrakeMax*clamp(rpmWheels/spec.redline,0,1)/nDriven:0;
+  car.engineLoad=clamp(Math.abs(engTorque)/spec.engineTorque,0,1);
+  car.engineCut=1-limiter*shiftFactor*(1-pitCut);
+  car.engineOverrun=clamp(engBrake*nDriven/Math.max(1,engineBrakeMax),0,1);
+  car.gearboxRPM=gearRatio?Math.abs(drivenOmega)*60/(2*Math.PI)*finalDrive:0;
 
   let totalSink=0,totalRut=0,contactCount=0,anyWater=false; displacedLiters=0; maxWaterDepth=0;
   fxTimer+=dt; const effectDt=fxTimer,fx=fxTimer>=1/60; if(fx)fxTimer=0; // particles at 60 Hz, not per substep
   const restLen=spec.travel+0.18;
   const staticLoad=mass*g/4;
+  const racingTyre=!!tire.race;
+  const tc=tractionControl(),abs=brakeAssist(),locking=diffLocked();
+  let requestedDrive=0,deliveredDrive=0;
 
   /* ---- Pass 1: suspension ray of each wheel ---- */
   car.wheels.forEach((w,wi)=>{
-    w.steer=lerp(w.steer,(w.front?targetSteer:0)+(w.corner?.toe||0)+(w.corner?.rim||0)*0.045*Math.sin(w.spinVis),1-Math.exp(-26*dt)); // steering servo, fast enough to catch a slide
+    const radius=tyreRadius(w);
+    w.steer=lerp(w.steer,(w.front?VD.wheelSteer(targetSteer,w.local.x,spec.wheelbase,spec.steering?.ackermann):0)+(w.corner?.toe||0)+(w.corner?.rim||0)*0.045*Math.sin(w.spinVis),1-Math.exp(-26*dt)); // steering servo, fast enough to catch a slide
     _r.copy(w.local).applyQuaternion(car.quat);
     const px=car.pos.x+_r.x, py=car.pos.y+_r.y, pz=car.pos.z+_r.z;
+    w.surfaceX=px;w.surfaceZ=pz;
     const base=baseHeight(px,pz),rut=deformAt(px,pz);
     const terr=sampleTerrain(px,pz,base-rut); w.terrain=terr;
     // Bekker sinkage from the real (filtered) wheel load; soil gives way progressively
     w.loadF=lerp(w.loadF===undefined?staticLoad:w.loadF,w.contact?w.load:staticLoad,1-Math.exp(-4*dt));
-    const loadP=clamp(w.loadF,staticLoad*0.5,staticLoad*6);
-    const cell=cellAt(px,pz), soft=terr.deform>=0.1?1:0;
-    const target=Math.min(terr.deform,(1+soft*(0.2*churn[cell]-0.3*packed[cell]))*clamp(bekkerSink((loadP/1000)/(tyreWidth(w)*tyreRadius(w)*0.9)*tire.pressMul,terr,tyreWidth(w)),0,0.55));
-    const maxDepth=tyreRadius(w)*0.75;
-    w.sinkS=terr.deform<=0.01?0:w.sinkS===undefined?Math.min(target,maxDepth):lerp(w.sinkS,Math.min(target,maxDepth),1-Math.exp(-(target>w.sinkS?7:3)*dt));
+    if(terr.deform<=0.01)w.sinkS=0;
+    else{
+      const loadP=clamp(w.loadF,staticLoad*0.5,staticLoad*6),width=tyreWidth(w);
+      const cell=cellAt(px,pz),soft=terr.deform>=0.1?1:0;
+      const target=Math.min(terr.deform,(1+soft*(0.2*churn[cell]-0.3*packed[cell]))*
+        clamp(bekkerSink((loadP/1000)/(width*radius*0.9)*tire.pressMul,terr,width),0,0.55));
+      const limit=Math.min(target,radius*.75);
+      w.sinkS=w.sinkS===undefined?limit:lerp(w.sinkS,limit,1-Math.exp(-(target>w.sinkS?7:3)*dt));
+    }
     w.rut=rut;
     const depth=wheelSupportDepth(rut,w.sinkS);
     w.groundY=base-depth;
@@ -144,31 +203,37 @@ function physicsStep(dt){
          (03-terrain) como pared, con la normal real de la cara,
          la resistencia del suelo y su rotura (breakSoil). */
       const gyBase=w.groundY;
-      for(const [s,c] of PROBES){
-        const qx=px+hx*s*tyreRadius(w), qz=pz+hz*s*tyreRadius(w);
+      if(!flatDry)for(const [s,c] of PROBES){
+        const qx=px+hx*s*radius, qz=pz+hz*s*radius;
         let h=baseHeight(qx,qz)-wheelSupportDepth(deformAt(qx,qz),w.sinkS);
         // lo que sube más que la pendiente montable no levanta la rueda: lo resuelve soilWheel como pared
-        h=Math.min(h,gyBase+Math.tan(CLIMB_MAX)*Math.abs(s)*tyreRadius(w)+0.02);
-        const need=h-tyreRadius(w)*(1-c);
+        h=Math.min(h,gyBase+Math.tan(CLIMB_MAX)*Math.abs(s)*radius+0.02);
+        const need=h-radius*(1-c);
         if(need>w.groundY)w.groundY=need;
       }
       w.hx=hx; w.hz=hz;
-      w.cn=slopeNormal(px,pz,tyreRadius(w));
+      w.cn=flatDry?_upNormal:slopeNormal(px,pz,radius);
     }
-    findTyreSupport(w,px,py,pz,restLen+tyreRadius(w));
+    findTyreSupport(w,px,py,pz,restLen+radius);
     if(w.solid){
       const t=w.hardSurface||(w.hardSurface={...TERRAINS.cement,zone:'solid'});
       t.mu=w.solid.body?.tyreGrip??0.7;t.waterY=terr.waterY;t.waterDepth=Math.max(0,t.waterY-w.groundY);
       w.terrain=t;w.cn=w.solidHit.n;w.sinkS=0;w.rut=0;w.lastX=w.skidX=undefined;
     }
     w.sink=w.solid?0:depth;
-    const dist=_up.y>0.35?(py-w.groundY)/_up.y:1e3; // no tyre contact when rolled over
+    // En una pendiente montable, intersectar el eje del amortiguador con
+    // el plano tangente. Las paredes las resuelve soilWheel; conservar allí
+    // la proyección vertical, como en los apoyos sobre cuerpos sólidos.
+    const surface=w.solid?null:w.cn;
+    const projection=surface?surface.dot(_up):_up.y;
+    const height=(py-w.groundY)*(surface?.y??1);
+    const dist=_up.y>.35&&projection>.35?height/projection:1e3;
     /* Tope real: la cubierta no puede subir más que lo que deja el pasarruedas del modelo
        (wheelTop, medido en 05-vehicle-visual). Lo que sobra pasa al apoyo rígido (w.over →
        soilBody), igual que antes al pasar el final de carrera: la chapa se apoya en la rueda. */
     const top=wheelTop(wi);
-    const compression=w.lost?0:clamp(restLen+tyreRadius(w)-dist,0,top);
-    w.over=w.lost||dist>=1e3?0:Math.max(0,restLen+tyreRadius(w)-dist-(top-0.02));
+    const compression=w.lost?0:clamp(restLen+radius-dist,0,top);
+    w.over=w.lost||dist>=1e3?0:Math.max(0,restLen+radius-dist-(top-0.02));
     const was=w.contact;
     w.contact=compression>0.001;
     w.compVel=was?clamp((compression-w.compression)/dt,-3,3):0;
@@ -188,19 +253,21 @@ function physicsStep(dt){
 
   /* ---- Pass 2: suspension, anti-roll bars, tyres ---- */
   car.wheels.forEach((w,wi)=>{
+    const radius=tyreRadius(w);
     const isDriven=driven(w);
     const mate=car.wheels[wi^1];
     // an open diff sends the power to the missing side; limited slip or lock keep some
-    const driveT=isDriven&&!w.lost?torquePerWheel*(mate.lost&&!opts.lock?(opts.diff==='lsd'?0.5:0.12):1):0;
+    const driveT=isDriven&&!w.lost?torquePerWheel*(mate.lost&&!locking?(opts.diff==='lsd'?0.5:0.12):1):0;
     const terr=w.terrain;
     // wheel + reflected driveline inertia
-    const wheelInertia=0.012*tyreRadius(w)*tyreRadius(w)*mass;
+    const wheelInertia=0.012*radius*radius*mass;
     const Iw=wheelInertia+(isDriven?clamp(0.18*totalRatio*totalRatio/nDriven,0,45):0);
     // DYNAMICS MODULE: service brakes (front/rear bias), engine braking, and a rear-only handbrake that can lock the wheels
-    const brakeT=VD.brakeTorque({front:w.front,brake:input.brake,handbrake:input.handbrake,mass,radius:tyreRadius(w),g,rearHealth:hpf('atras'),engineBrake:isDriven?engBrake:0})
-      +(input.throttle<0.05&&Math.abs(speedFwd)<0.4?mass*g*tyreRadius(w)*0.3:0); // vehículo detenido: queda frenado
-    let Ft=0, stiff=0;
-    _r.copy(w.local); _r.y-=restLen+tyreRadius(w)-w.compression; _r.applyQuaternion(car.quat); // contact patch
+    const engineDrag=isDriven?engBrake:0;
+    let brakeT=VD.brakeTorque({front:w.front,brake:input.brake,handbrake,mass,radius:radius,g,rearHealth:hpf('atras'),engineBrake:engineDrag,setup:spec.brakes})
+      +(input.throttle<0.05&&Math.abs(speedFwd)<0.4?mass*g*radius*0.3:0); // vehículo detenido: queda frenado
+    let Ft=0, stiff=0, tyreWork=0, heatSpeed=Math.abs(speedFwd), tyreWater=0,appliedDrive=driveT;
+    _r.copy(w.local); _r.y-=restLen+radius-w.compression; _r.applyQuaternion(car.quat); // contact patch
 
     if(w.contact){
       contactCount++; totalSink+=w.sink; totalRut=Math.max(totalRut,w.rut);
@@ -277,7 +344,7 @@ function physicsStep(dt){
       { const cn=w.cn&&w.cn.dot(_up)>0.6?w.cn:_up; applyAt(_f.copy(cn).multiplyScalar(Fz),_wr); }
 
       // tyre frame lying on the ground plane (works on ramps and banks)
-      _n.copy(w.solid?w.cn:groundNormal(px,pz));
+      _n.copy(w.solid||flatDry?w.cn:groundNormal(px,pz));
       const cosS=Math.cos(w.steer),sinS=Math.sin(w.steer);
       _wf.copy(_fwd).multiplyScalar(cosS).addScaledVector(_right,sinS);
       _wf.addScaledVector(_n,-_wf.dot(_n)).normalize();
@@ -288,8 +355,8 @@ function physicsStep(dt){
         tyreArm.copy(w.solidHit.p).sub(w.solid.center);
         _wv.sub(tyreAngular.copy(support.ang).cross(tyreArm).add(support.vel));
       }
-      const vLong=_wv.dot(_wf), vLat=_wv.dot(_wr);
-      const sx=w.omega*tyreRadius(w)-vLong;
+      const vLong=_wv.dot(_wf), vLat=_wv.dot(_wr), travelSpeed=Math.hypot(vLong,vLat);
+      const sx=w.omega*radius-vLong;
       const vRef=Math.max(2,Math.abs(vLong));
       const slipRatio=clamp(sx/vRef,-1.5,1.5);
       // instant below 1 m/s (parking stays damped), fully relaxed above 4 m/s
@@ -301,7 +368,7 @@ function physicsStep(dt){
       const px0=car.pos.x+_r.x, pz0=car.pos.z+_r.z;
       { // tread loading / cleaning
         const clog=tire===TIRES.mud?0.55:tire===TIRES.road?1.25:1; // open lugs pack less
-        const roll=Math.abs(vLong), surf=Math.abs(w.omega*tyreRadius(w));
+        const roll=Math.abs(vLong), surf=Math.abs(w.omega*radius);
         let m=w.mud||0;
         if(terr.waterY-w.groundY>0.05) m-=m*(0.9+roll*0.3)*dt; // water rinses, on any terrain
         else if(isMudTerr) m+=(1-m)*(roll*0.12+surf*0.02)*clog*dt;
@@ -311,27 +378,51 @@ function physicsStep(dt){
       }
       const mudLoss=(w.mud||0)*(isMudTerr?0.12:0.28)*(tire===TIRES.mud?0.6:1);
       const here=cellAt(px0,pz0), slick=terr.deform>=0.1?churn[here]*(isMudTerr?0.18:0.08):0;
-      const wetFilm=terr.zone==='riverbed'?0:clamp((terr.waterY-w.groundY)/0.05,0,1); // water between tyre and ground
-      // La deformabilidad interpola el agarre del dibujo entre firme y suelo suelto.
-      const treadGrip=lerp(tire.firmGrip??1,tire.looseGrip??1,clamp(terr.deform/.30,0,1));
-      const mu=treadGrip*terr.mu*(0.52+0.48*(w.pressure??1))*(1-0.15*(w.corner?.rim||0))*(!oilSpots.length?1:oilGrip(px,pz,w.solid||null))*(1-wetFilm*(terr.deform<0.1?(tire.filmLoss??.28):0))*tire.muMul*(1-mudLoss)*(1-slick)*VD.loadFactor(Fz,staticLoad); // load sensitivity (DYNAMICS MODULE)
-      const kPeak=0.12+terr.deform*0.45, aPeak=0.13+terr.deform*0.25;
+      const pavement=isPavement(terr.zone);
+      const rainFilm=weatherFilm(terr.zone,w.cn);
+      tyreWater=tyreContactWater(terr,w.groundY,w.cn);
+      const wetFilm=terr.zone==='riverbed'?0:Math.max(clamp((terr.waterY-w.groundY)/.05,0,1),sstep(0,.004,rainFilm));
+      const wetGrip=racingTyre&&pavement?raceWetGrip(tire,tyreWater,travelSpeed,w.pressure??1,tyreWidth(w)):
+        1-wetFilm*(terr.deform<0.1?(tire.filmLoss??.28):0);
+      const treadGrip=racingTyre?(pavement?tire.firmGrip:w.solid?1:tire.looseGrip):
+        lerp(tire.firmGrip??1,tire.looseGrip??1,clamp(terr.deform/.30,0,1));
+      const mu=treadGrip*terr.mu*(0.52+0.48*(w.pressure??1))*(1-0.15*(w.corner?.rim||0))*(!oilSpots.length?1:oilGrip(px,pz,w.solid||null))*wetGrip*tire.muMul*(1-mudLoss)*(1-slick)*VD.loadFactor(Fz,staticLoad)*w.thermalGrip;
+      const onRaceSurface=racingTyre&&pavement;
+      const kPeak=onRaceSurface?tire.kPeak:0.12+terr.deform*0.45;
+      const aPeak=onRaceSurface?tire.aPeak:0.13+terr.deform*0.25;
       /* DYNAMICS MODULE: Magic-Formula tyre with friction ellipse. softness (0 tarmac .. 1 deep mud) sets how
          much grip is lost once sliding and how round the peak is. w.grip/w.rho feed effects (skid marks, sound). */
-      VD.tyreForces({slipRatio,slipAngle,Fz,mu,kPeak,aPeak,softness:terr.deform/0.5,vRef},_tf);
+      VD.tyreForces({slipRatio,slipAngle,Fz,mu,kPeak,aPeak,softness:terr.deform/0.5,vRef,slideRatio:onRaceSurface?tire.slideRatio:undefined},_tf);
       Ft=_tf.Fx; let Fy=_tf.Fy; stiff=_tf.stiff; w.grip=_tf.grip; w.rho=_tf.rho;
+        if(tc&&driveT){
+        const sign=Math.sign(driveT);
+        appliedDrive=sign*VD.assistedTorque(Math.abs(driveT),mu*Fz,Fy,radius,slipRatio*sign,kPeak*.84,vRef,Iw);
+      }
+      if(abs&&input.brake>0&&!(handbrake&&!w.front)&&speed>2){
+        const drag=engineDrag+VD.CONFIG.brake.drag;
+        brakeT=drag+VD.assistedTorque(Math.max(0,brakeT-drag),mu*Fz,Fy,radius,
+          -slipRatio*Math.sign(vLong),kPeak*.85,vRef,Iw);
+      }
+      heatSpeed=travelSpeed;
+      // La fricción calienta el caucho. El arrastre que remueve suelo
+      // se calcula más abajo y no se convierte en calor del neumático.
+      const patchWork=Math.max(0,Ft*sx)+Math.max(0,-Fy*vLat);
+      const rubberShare=lerp(.68,.20,clamp(terr.deform/.30,0,1));
+      tyreWork=patchWork*rubberShare+tire.thermal.hysteresis*Fz*travelSpeed;
+      const slide=Math.hypot(sx,vLat);
+      w.tyreSlide=sstep(.75,1.65,w.rho)*sstep(.65,4,slide)*sstep(.35,3,patchWork/Math.max(Fz,1));
 
       // soil resistances act on the vehicle, they do not spin the wheel
       const roll=Math.tanh(vLong*1.5);
       const fresh=Math.max(0,w.sinkS-Math.max(0,w.rut));
       let cRes=terr.crr+0.14*(1-(w.pressure??1))+(w.sinkS*0.6+fresh*0.4)*terr.rrSink*0.25+w.rut*0.08;
       // in mud, a locked diff (all lugs pawing together) keeps resistance below the available grip
-      if(isMudTerr) cRes=Math.min(cRes,mu*(opts.lock?0.72:1.06));
-      cRes+=Math.max(0,Fz/staticLoad-2.2)*0.32; // neumático aplastado y carrocería rozando
+      if(isMudTerr) cRes=Math.min(cRes,mu*(locking?0.72:1.06));
+      if(!racingTyre||w.over>.02)cRes+=Math.max(0,Fz/staticLoad-2.2)*0.32; // arrastre al hacer tope
       let Fres=-cRes*Fz*roll;
       if(isMudTerr) Fres+=clamp(-vLong*(240+2600*w.sink)*(terr.deform/0.45),-0.35*Fz,0.35*Fz);
       const latResist=terr.deform>=0.3?1:terr.deform>=0.15?0.55:0.18;
-      Fy+=clamp(-vLat*(180+2600*w.sink)*latResist,-0.45*Fz,0.45*Fz); // sideways bulldozing
+      if(!onRaceSurface)Fy+=clamp(-vLat*(180+2600*w.sink)*latResist,-0.45*Fz,0.45*Fz); // empuje lateral del suelo
 
       // longitudinal force at the patch; lateral force slightly higher (roll centre)
       applyAt(_f.copy(_wf).multiplyScalar(Ft+Fres),_r);
@@ -348,18 +439,17 @@ function physicsStep(dt){
       // El trabajo tangencial (N·m) deforma la huella incluso al deslizar de
       // lado. La misma potencia abre menos volumen en un material resistente.
       const patchWidth=tyreWidth(w);
-      const halfLength=Math.max(patchWidth*0.35,Math.sqrt(Math.max(0.001,2*tyreRadius(w)*Math.min(w.sinkS,tyreRadius(w)))));
+      const halfLength=Math.max(patchWidth*0.35,Math.sqrt(Math.max(0.001,2*radius*Math.min(w.sinkS,radius))));
       const area=Math.max(patchWidth*2*halfLength,0.01);
       const slipPower=Math.abs(Ft*sx)+Math.abs(Fy*vLat);
       const strength=soilStrength(terr)*(1+0.45*packed[here]-0.22*churn[here]);
-      const travelSpeed=Math.hypot(vLong,vLat);
       w.dig=(w.dig||0)*Math.exp(-travelSpeed*dt*1.5);
       if(Number.isFinite(strength)){
         const slipDepth=slipPower*dt/(area*strength);
         w.dig=Math.min(w.dig+slipDepth*0.12,terr.deform*0.35);
       }
       if(fx&&!w.solid){
-        const target=Math.min(w.sinkS+w.dig,tyreRadius(w)*0.75,terr.deform);
+        const target=Math.min(w.sinkS+w.dig,radius*0.75,terr.deform);
         const gap=w.lastX===undefined?0:Math.hypot(px-w.lastX,pz-w.lastZ);
         const changed=w.lastX===undefined||w.lastDepth===undefined||Math.abs(target-w.lastDepth)>0.001;
         if(terr.deform>0.01&&(changed||gap>0.04)){
@@ -370,17 +460,12 @@ function physicsStep(dt){
           }
           w.lastX=px;w.lastZ=pz;w.lastDepth=target;
         }else if(terr.deform<=0.01){w.lastX=undefined;w.lastDepth=undefined;}
-        const slide=Math.hypot(sx,vLat);
-        const abrasion=clamp((slide-0.8)/3,0,1)*clamp(slipPower/(Math.max(Fz,1)*4),0,1);
-        if(abrasion>0.01){
-          const gap=w.skidX===undefined?0:Math.hypot(px-w.skidX,pz-w.skidZ);
-          const steps=gap<2?Math.max(1,Math.ceil(gap/(CELL*0.5))):1;
-          for(let k=1;k<=steps;k++){
-            const f=k/steps,x=steps===1?px:lerp(w.skidX,px,f),z=steps===1?pz:lerp(w.skidZ,pz,f);
-            stampSkid(x,z,0.18*abrasion,w.hx,w.hz,patchWidth);
-          }
-          w.skidX=px;w.skidZ=pz;
-        }else w.skidX=undefined;
+        const abrasion=w.tyreSlide;
+        recordTyreMark(w,terr,px,pz,patchWidth,halfLength,vLong,vLat,travelSpeed,abrasion,clamp(Fz/staticLoad,0,1.4));
+        // La rejilla gruesa solo deja un halo de césped arrancado. La
+        // banda precisa de arriba registra la huella en todos los pisos.
+        if(terr.zone==='grass'&&abrasion>.2)
+          stampSkid(px,pz,.026*abrasion,w.hx,w.hz,patchWidth);
         if(Number.isFinite(strength)){
           const shear=clamp(slipPower/(strength*area),0,8);
           workSoil(px,pz,shear*0.0025,Math.min(travelSpeed,8)*0.004/(1+shear));
@@ -392,21 +477,23 @@ function physicsStep(dt){
         const wall=(deformAt(px+lx,pz+lz)-deformAt(px-lx,pz-lz))/0.8; // + = deeper to the right
         applyAt(_f.copy(_wr).multiplyScalar(clamp(wall*0.35,-0.15,0.15)*Fz),_tmp.copy(_r).addScaledVector(_up,0.28));
       }
-      if(fx&&!w.solid)emitContactSpray(terr,px,w.groundY,pz,_wf,_wr,vLong,vLat,sx,slipPower,Fz,staticLoad,patchWidth,effectDt,Math.min(terr.deform,w.sinkS+w.dig),tyreRadius(w));
-      // traction control: progressive, only against spin in the drive direction
-      let tcMul=1;
-      if(opts.tc&&driveT*slipRatio>0) tcMul=clamp(1-(Math.abs(slipRatio)-kPeak*1.2)*3,0.15,1);
+      if(fx&&!w.solid){
+        if(rainFilm>.001&&travelSpeed>6&&terr.waterDepth<.015)
+          emitWaterTrail(px,w.groundY+.01,pz,w.hx,w.hz,vLong,vLat,w.omega*radius,rainFilm*8,radius,patchWidth,effectDt);
+        else emitContactSpray(terr,px,w.groundY,pz,_wf,_wr,vLong,vLat,sx,slipPower,Fz,staticLoad,patchWidth,effectDt,Math.min(terr.deform,w.sinkS+w.dig),radius);
+      }
       // implicit wheel-spin integration (stable at any grip level)
-      w.omega+=dt*(driveT*tcMul-Ft*tyreRadius(w))/(Iw+dt*tyreRadius(w)*tyreRadius(w)*stiff);
+      w.omega+=dt*(appliedDrive-Ft*radius)/(Iw+dt*radius*radius*stiff);
     } else {
-      w.lastX=w.lastDepth=w.skidX=undefined;w.load=0;w.slip=0;w.slipAngle=0;w.waterDepth=0;w.aLag=undefined;
+      w.lastX=w.lastDepth=w.skidX=undefined;w.load=0;w.slip=0;w.slipAngle=0;w.rho=0;w.tyreSlide=0;w.waterDepth=0;w.aLag=undefined;
       w.omega+=dt*(driveT-w.omega*0.6)/Iw;
     }
+    requestedDrive+=Math.abs(driveT);deliveredDrive+=Math.abs(appliedDrive);
     // El agua actúa aunque la suspensión esté extendida y el neumático en el aire.
     // El punto inferior se obtiene del centro físico, no de la altura del suelo.
     if(!w.lost){
       _r.copy(w.local);_r.y-=restLen-w.compression;_r.applyQuaternion(car.quat);
-      const x=car.pos.x+_r.x,z=car.pos.z+_r.z,R=tyreRadius(w);
+      const x=car.pos.x+_r.x,z=car.pos.z+_r.z,R=radius;
       const bottom=car.pos.y+_r.y-R, water=sampleWater(_wheelWater,x,z);
       // El volumen enterrado pertenece al suelo. En la orilla sólo queda agua
       // entre el lecho deformado y la superficie, aun cuando la rueda cave más.
@@ -414,6 +501,7 @@ function physicsStep(dt){
       const top=clamp(water.level-bottom,0,2*R),buried=clamp(water.bed-bottom,0,top);
       const sub=top-buried,area=tyreArea(R,top)-tyreArea(R,buried);
       w.waterDepth=depth;
+      tyreWater=Math.max(tyreWater,depth);
       const capacity=tyreWidth(w)*Math.PI*R*R*0.7,volume=tyreWidth(w)*0.7*area;
       // Fuera del agua sólo se borra la estela anterior; la sonda se crea al entrar.
       if(sub||w.waterProbe){
@@ -441,28 +529,38 @@ function physicsStep(dt){
       }
     }else w.waterDepth=0;
     // brakes oppose rotation and can lock the wheel, never reverse it
-    const dw=brakeT*dt/(Iw+(w.contact?dt*tyreRadius(w)*tyreRadius(w)*stiff:0));
+    const dw=brakeT*dt/(Iw+(w.contact?dt*radius*radius*stiff:0));
+    const beforeBrake=Math.abs(w.omega);
     w.omega=Math.abs(w.omega)<=dw?0:w.omega-Math.sign(w.omega)*dw;
+    if(!w.lost){
+      const afterBrake=Math.abs(w.omega);
+      const frictionShare=clamp(1-(engineDrag+VD.CONFIG.brake.drag)/Math.max(1,brakeT),0,1);
+      const brakeWork=.5*Iw*(beforeBrake-afterBrake)*(beforeBrake+afterBrake)/dt*frictionShare;
+      stepTyreHeat(w,dt,tire.thermal.capacity*tyreWidth(w)/tire.width,heatSpeed,w.contact,
+        weatherRoadTemperature(terr.zone,w.cn,w.surfaceX,w.surfaceZ),
+        tyreWater,tyreWork,brakeWork,airSpeed);
+    }
     // El límite numérico depende del desarrollo más largo y del corte del motor.
     const maxOmega=Math.max(90,spec.redline*Math.PI/30/(ratios()[topGear()]*finalDrive)*1.2);
     w.omega=clamp(w.omega,-maxOmega,maxOmega);
   });
+  if(requestedDrive>0)car.engineLoad*=deliveredDrive/requestedDrive;
   /* Differentials. Equal torque to independent wheels already behaves as an open
      diff; limited slip and lock add the coupling between the two sides. */
   [0,2].forEach(i=>{
     const a=car.wheels[i],b=car.wheels[i+1];
     if(!(driven(a)))return;
-    if(opts.lock){a.omega=b.omega=(a.omega+b.omega)/2;return;}
+    if(locking){a.omega=b.omega=(a.omega+b.omega)/2;return;}
     if(opts.diff!=='lsd')return;
     // clutch pack: preload plus a share of the drive torque resists speed difference
     const Iw=0.012*spec.radius*spec.radius*mass+clamp(0.18*totalRatio*totalRatio/nDriven,0,45);
-    const T=90+0.55*Math.abs(torquePerWheel);
+    const T=spec.roadAssist?32+.18*deliveredDrive/nDriven:90+.55*Math.abs(torquePerWheel);
     const d=(a.omega-b.omega)/2, move=Math.sign(d)*Math.min(Math.abs(d),T*dt/Iw);
     a.omega-=move;b.omega+=move;
   });
   // transfer case: front and rear axles at the same average speed (not with open centre)
   // (the handbrake decouples the rear axle from the centre coupling, as a real 4x4 does, otherwise locking the rear would lock the front too)
-  if(opts.awd&&!input.handbrake&&(opts.diff!=='open'||opts.lock)){const W=car.wheels, d=(W[0].omega+W[1].omega-W[2].omega-W[3].omega)/4;
+  if(awdEnabled()&&!handbrake&&(opts.diff!=='open'||locking)){const W=car.wheels, d=(W[0].omega+W[1].omega-W[2].omega-W[3].omega)/4;
     W[0].omega-=d;W[1].omega-=d;W[2].omega+=d;W[3].omega+=d;}
   car.wheels.forEach((w,i)=>{if(w.lost)w.omega=car.wheels[i^1].lost?0:car.wheels[i^1].omega;});
   car.wheels.forEach(w=>{w.spinVis+=w.omega*dt;});
@@ -471,7 +569,7 @@ function physicsStep(dt){
   const hw=spec.wid/2, hl=spec.len/2;
   const supports=[];
   car.wheels.forEach((w,i)=>{
-    if(!w.solid)soilWheel(w,w.hx||0,w.hz||-1,dt);
+    if(!w.solid&&!flatDry)soilWheel(w,w.hx||0,w.hz||-1,dt);
     if(!(w.over>0))return;
     const p=w.local.clone(); p.y-=restLen+tyreRadius(w)-w.compression; p.applyQuaternion(car.quat).add(car.pos);
     supports.push({p:w.solid?w.solidHit.p:p,body:w.solid&&w.solid.body,n:w.solid?w.cn:groundNormal(p.x,p.z),depth:Math.min(w.over,0.15),mu:0.8,key:'whl'+i});
@@ -510,15 +608,18 @@ function physicsStep(dt){
   let hullIndex=0,leadingWet=null;
   const cellVol=spec.len*spec.wid*0.22/15;
   let subDepth=0, mudPts=0, wetPts=0;
-  for(const lx of [-hw*0.85,0,hw*0.85])for(const lz of [-hl,-hl/2,0,hl/2,hl]){
+  if(flatDry){
+    for(const probe of hullProbes)if(probe.volume){probe.volume=0;probe.sampleBody=null;}
+  }else for(const lx of [-hw*0.85,0,hw*0.85])for(const lz of [-hl,-hl/2,0,hl/2,hl]){
     if(rearGone(lz)){hullIndex++;continue;}
     warpFrame(_r.set(lx,chassisFloorY(),lz)).applyQuaternion(car.quat); // el plano del casco es el piso MEDIDO del modelo (03), no una constante
     const px=car.pos.x+_r.x, py=car.pos.y+_r.y, pz=car.pos.z+_r.z, soil=TERRAINS[zoneAt(px,pz)];
-    pointVelocity(_wv,_r);
-    const water=sampleWater(_hullWater,px,pz);
+    const water=dryRegion?_dryWater:sampleWater(_hullWater,px,pz);
     const sub=Math.max(0,Math.min(water.level,py+0.7)-Math.max(py,water.bed));
+    const pen=soil.deform>=.1?groundHeight(px,pz)-py:0;
+    if(sub>0||pen>0)pointVelocity(_wv,_r);
     // Cada columna comparte volumen y posición entre Arquímedes y las ondas.
-    recordImmersion(hullProbes[hullIndex++],water,px,pz,py,cellVol*sub,cellVol*0.7,Math.sqrt(spec.len*spec.wid/15),0,_wv.y);
+    recordImmersion(hullProbes[hullIndex++],water,px,pz,py,cellVol*sub,cellVol*0.7,Math.sqrt(spec.len*spec.wid/15),0,sub>0?_wv.y:0);
     if(sub>0&&py>baseHeight(px,pz)-1){
       const probe=hullProbes[hullIndex-1];
       if(!leadingWet||(probe.px-leadingWet.px)*car.vel.x+(probe.pz-leadingWet.pz)*car.vel.z>0)leadingWet=probe;
@@ -529,8 +630,7 @@ function physicsStep(dt){
       applyAt(_f.set(-vx*drag,Math.min(1000*9.81*cellVol*sub*0.85,hullBuoyMax)-_wv.y*mass*0.35*sub,-vz*drag),_r);
       displacedLiters+=cellVol*sub*1000;
     }
-    const pen=baseHeight(px,pz)-deformAt(px,pz)-py;
-    if(pen>0&&soil.deform>=0.1){
+    if(pen>0){
       mudPts++;
       const k=mass*Math.min(pen,0.3)*0.9;
       applyAt(_f.set(clamp(-_wv.x*k,-mass,mass),0,clamp(-_wv.z*k,-mass,mass)),_r);
@@ -551,13 +651,42 @@ function physicsStep(dt){
   car.bodyMud=clamp((car.bodyMud||0)+dt*(mudPts*0.025+spray*0.0018)-dt*wetPts*0.03,0,1);
   // water over the air intake drowns the engine
   _r.set(0,0.12,-hl*0.8).applyQuaternion(car.quat);
-  const intakeWet=sampleWater(_intakeWater,car.pos.x+_r.x,car.pos.z+_r.z).level>car.pos.y+_r.y;
+  const intakeWet=!dryRegion&&sampleWater(_intakeWater,car.pos.x+_r.x,car.pos.z+_r.z).level>car.pos.y+_r.y;
   car.flood=clamp((car.flood||0)+(intakeWet?dt:-dt*0.35),0,1.8);
-  if(car.flood>1.4)car.drowned=true; else if(car.flood<=0)car.drowned=false;
-  // Presión dinámica por área de sustentación negativa declarada (m²).
-  if(spec.liftArea)_force.addScaledVector(_up,-VD.aeroDragK(spec.liftArea)*speedFwd*speedFwd);
-  /* Aero drag */
-  _force.addScaledVector(car.vel,-VD.aeroDragK(spec.cdA||0.75)*car.vel.length()); // DYNAMICS MODULE: ½ρ·CdA·v²
+  if(car.flood>1.4&&!car.drowned){
+    car.drowned=true;
+    if(car.ignition&&!car.engineDead)playEngineDying();
+  }else if(car.flood<=0)car.drowned=false;
+  const aero=spec.aero;
+  let dragArea=spec.cdA||0.75;
+  const airForward=airRelative.dot(_fwd);
+  if(aero&&airForward>0&&_up.y>0){
+    const heights=car.wheels;
+    const frontTravel=(heights[0].compression+heights[1].compression)*.5;
+    const rearTravel=(heights[2].compression+heights[3].compression)*.5;
+    const rideHeight=spec.clearance+mass*g/(4*spec.spring)-(frontTravel+rearTravel)*.5;
+    const floor=VD.floorLoadFactor(rideHeight,rearTravel-frontTravel)*hpf('bajos')*
+      sstep(0,1,contactCount/3);
+    const frontWing=aero.frontWing*(partsLost.bumperF ? .14 : lerp(.3,1,hpf('frente')));
+    const rearWing=aero.rearWing*(partsLost.bumperR ? .14 : lerp(.3,1,hpf('atras')));
+    const frontArea=frontWing+aero.floor*aero.floorFront*floor;
+    const rearArea=rearWing+aero.floor*(1-aero.floorFront)*floor;
+    const q=VD.aeroDragK(1)*airForward*airForward*_up.y;
+    // Cargas separadas en los ejes: la suspensión y los neumáticos reciben
+    // el cabeceo y la transferencia de carga mediante los apoyos normales.
+    _r.copy(_fwd).multiplyScalar(spec.wheelbase*.5);
+    applyAt(_f.copy(_up).multiplyScalar(-q*frontArea),_r);
+    _r.negate();
+    applyAt(_f.copy(_up).multiplyScalar(-q*rearArea),_r);
+    dragArea+=aero.inducedDrag*(frontArea+rearArea);
+  }
+  _force.addScaledVector(airRelative,-VD.aeroDragK(dragArea)*airSpeed);
+  if(weather.effectiveWind>0){
+    const crosswind=airRelative.dot(_right);
+    const sideArea=Math.max(0,spec.len*spec.bodyH*.62-dragArea);
+    _r.copy(_fwd).multiplyScalar(spec.wheelbase*.08);
+    applyAt(_f.copy(_right).multiplyScalar(-VD.aeroDragK(sideArea)*crosswind*Math.abs(crosswind)),_r);
+  }
   /* Integrate (semi-implicit, rotation in the body frame) */
   car.vel.addScaledVector(_force,dt/mass);
   _qi.copy(car.quat).invert();
@@ -618,7 +747,7 @@ function physicsStep(dt){
   maxZ=lag?LAG.maxZ:oval?OVAL.maxZ:(inGate||inCorridor)?APRON.halfW+12:LIM;
   if(car.pos.z>maxZ){car.pos.z=maxZ;if(car.vel.z>0)car.vel.z*=-0.22;car.angVel.multiplyScalar(0.72);}
   else if(car.pos.z<-maxZ){car.pos.z=-maxZ;if(car.vel.z<0)car.vel.z*=-0.22;car.angVel.multiplyScalar(0.72);}
-  if(car.pos.x<-200||car.pos.x>LAG.maxX+200||Math.abs(car.pos.z)>LAG.maxZ+200||!isFinite(car.pos.y))resetCar();
+  if(car.pos.x<-200||car.pos.x>LAG.maxX+200||Math.abs(car.pos.z)>LAG.maxZ+200||!isFinite(car.pos.y))resetAtChosenStart();
   simTime+=dt; collideWorld(dt);
   /* Rest detection: no throttle, all but still and supported -> freeze */
   const calm=input.throttle<0.05&&contactCount>=3&&car.vel.length()<0.35&&car.angVel.length()<0.35;

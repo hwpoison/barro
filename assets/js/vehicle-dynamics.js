@@ -124,14 +124,17 @@ const VD=(function(){
   const _cache={s:-1,E:99,C:0,B:0};
   function tyreForces(inp,out){
     const T=CONFIG.tyre, soft=clamp(inp.softness,0,1);
-    const s=lerp(T.slideRatioHard,T.slideRatioSoft,soft), E=lerp(T.shapeEHard,T.shapeESoft,soft);
+    const s=lerp(inp.slideRatio??T.slideRatioHard,T.slideRatioSoft,soft), E=lerp(T.shapeEHard,T.shapeESoft,soft);
     if(_cache.s!==s||_cache.E!==E){shapeCoeffs(s,E,_k);_cache.s=s;_cache.E=E;_cache.C=_k.C;_cache.B=_k.B;}
     else{_k.C=_cache.C;_k.B=_cache.B;_k.E=E;}
     const nx=inp.slipRatio/inp.kPeak, ny=inp.slipAngle/inp.aPeak, rho=Math.hypot(nx,ny);
     // Cada dirección desarrolla fuerza según su propio deslizamiento. La
     // elipse limita la resultante por la carga disponible en ese contacto.
-    const longitudinal=Math.sign(nx)*mf(Math.abs(nx),_k);
-    const lateral=Math.sign(ny)*mf(Math.abs(ny),_k);
+    // En el slick la fuerza combinada sigue la dirección del deslizamiento
+    // normalizado: una rueda bloqueada conserva poca autoridad lateral.
+    const coupled=inp.slideRatio!==undefined&&rho>0?mf(rho,_k)/rho:null;
+    const longitudinal=coupled===null?Math.sign(nx)*mf(Math.abs(nx),_k):nx*coupled;
+    const lateral=coupled===null?Math.sign(ny)*mf(Math.abs(ny),_k):ny*coupled;
     const demand=Math.hypot(longitudinal,lateral);
     const scale=inp.mu*inp.Fz/Math.max(1,demand);
     out.rho=rho; out.grip=Math.min(1,demand);
@@ -162,36 +165,56 @@ const VD=(function(){
      returns road-wheel angle in rad (+ right). */
   function steerAngle(inp){
     const S=CONFIG.steer, sp=Math.abs(inp.vFwd), beta=bodySlip(inp.vFwd,inp.vRight);
+    const lockMax=inp.setup?.lockMax??S.lockMax, lockRef=inp.setup?.lockSpeedRef??S.lockSpeedRef;
     const slide=sstep(S.slideOn,S.slideFull,Math.abs(beta))*(inp.vFwd>S.assistMinSpeed?1:0);
     // lock shrinks with speed, but full lock is available again once the body is sliding
-    const lockSpeed=S.lockMax/(1+(sp/S.lockSpeedRef)*(sp/S.lockSpeedRef));
-    const lock=lerp(lockSpeed,S.lockMax,slide);
+    const lockSpeed=lockMax/(1+(sp/lockRef)**2);
+    const lock=lerp(lockSpeed,lockMax,slide);
     let a=inp.steer*lock+(inp.bias||0);
     const k=inp.assist===undefined?S.assist:inp.assist;
     if(k>0&&slide>0){
       // steer toward the velocity vector; damp yaw that is rotating faster than the slide needs
-      const target=clamp(beta*S.assistGain,-S.lockMax,S.lockMax);
+      const target=clamp(beta*S.assistGain,-lockMax,lockMax);
       const damp=-clamp(inp.yawRate||0,-3,3)*S.assistYawDamp;
       a+=k*slide*(target+damp);
     }
-    return clamp(a,-S.lockMax,S.lockMax);
+    return clamp(a,-lockMax,lockMax);
   }
 
   /* ------------------------------------- brakes ------------------------------------- */
-  /* inp: {front, brake(0..1), handbrake(bool|0..1), mass, radius, g, rearHealth(0..1), engineBrake(Nm)}
+  /* inp: {front, brake(0..1), handbrake(bool|0..1), mass, radius, g, rearHealth(0..1), engineBrake(Nm), setup}
      returns the braking torque (Nm, magnitude) on that wheel. The host applies it against wheel rotation. */
   function brakeTorque(inp){
     const B=CONFIG.brake, g=inp.g||9.81, mgr=inp.mass*g*inp.radius;
-    let t=mgr*(inp.front?B.frontShare:B.rearShare)*inp.brake*B.pedalGain*(inp.front?1:0.6+0.4*(inp.rearHealth===undefined?1:inp.rearHealth))
+    const setup=inp.setup;
+    const share=setup?setup.capacity*(inp.front?setup.frontBias:1-setup.frontBias)/2:(inp.front?B.frontShare:B.rearShare)*B.pedalGain;
+    let t=mgr*share*inp.brake*(inp.front?1:0.6+0.4*(inp.rearHealth===undefined?1:inp.rearHealth))
          +(inp.engineBrake||0)+B.drag;
-    if(inp.handbrake&&!inp.front)t+=mgr*B.handbrake*(inp.handbrake===true?1:inp.handbrake);
+    if(inp.handbrake&&!inp.front)t+=mgr*(setup?.handbrake??B.handbrake)*(inp.handbrake===true?1:inp.handbrake);
     return t;
+  }
+  // Par admisible según la fuerza longitudinal que queda después de girar.
+  // El término de inercia acerca la rueda al objetivo de deslizamiento.
+  function assistedTorque(request,capacity,lateral,radius,slip,target,vRef,inertia){
+    const available=Math.sqrt(Math.max(0,capacity*capacity-lateral*lateral))*radius;
+    const recovery=(target-slip)*vRef/radius*inertia*12;
+    return Math.min(request,Math.max(0,available*.94+recovery));
   }
 
   /* ------------------------------------- aero ------------------------------------- */
   /* returns k such that F_drag = -k·|v|·v   (CdA in m², e.g. SUV ≈ 0.75, hatchback ≈ 0.65) */
   function aeroDragK(CdA){return 0.5*CONFIG.aero.rho*CdA;}
 
-  return {CONFIG,shapeCoeffs,mf,tyreForces,loadFactor,relaxSlipAngle,bodySlip,steerAngle,brakeTorque,aeroDragK};
+  function wheelSteer(angle,lateral,wheelbase,ackermann=0){
+    if(!ackermann||!angle)return angle;
+    const tangent=Math.tan(angle);
+    return Math.atan(tangent/(1-ackermann*lateral*tangent/wheelbase));
+  }
+  function floorLoadFactor(rideHeight,rake){
+    const height=sstep(.025,.070,rideHeight)*(1-.84*sstep(.105,.235,rideHeight));
+    return height*(1-.32*sstep(.035,.095,Math.abs(rake)));
+  }
+
+  return {CONFIG,wheelSteer,floorLoadFactor,shapeCoeffs,mf,tyreForces,loadFactor,relaxSlipAngle,bodySlip,steerAngle,brakeTorque,assistedTorque,aeroDragK};
 })();
 /*==== VEHICLE DYNAMICS MODULE: END ====*/

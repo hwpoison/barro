@@ -75,17 +75,20 @@
      funciona también con el tiempo pausado) y tResetRepair
      (restaurar posición + reparar en un toque; subió acá desde la
      botonera para no estorbar la órbita de controles de tiempo). -->
-<canvas id="driverMap" width="220" height="200" aria-label="Minimapa del vehículo" style="display:none;position:absolute;left:8px;top:76px;width:min(25vw,145px);height:auto;border:1px solid #cabd97;border-radius:8px;pointer-events:none;z-index:3"></canvas>
+<canvas id="driverMap" width="220" height="200" aria-label="Minimapa del vehículo" style="display:none;position:absolute;left:8px;top:76px;width:min(25vw,145px);height:auto;border:1px solid #cabd97;border-radius:8px;pointer-events:auto;z-index:3"></canvas>
 <div id="topLeft">
 <button id="btnMenu" class="plate" title="Abrir el menú: telemetría, ayuda, vehículo y transmisión" aria-haspopup="true" aria-expanded="false">☰ Menú</button>
 <button id="tFullscreen" class="plate" type="button" aria-pressed="false" aria-label="Pantalla completa" title="Entrar en pantalla completa"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
 <button id="tNoclip" class="plate" type="button" aria-pressed="false" aria-label="Cámara noclip: vuelo libre por el mapa" title="Cámara noclip: volá libre por el mapa"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 8-6 4 6 4V8Z"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg></button>
-<button id="tResetRepair" class="plate" type="button" aria-label="Restaurar la posición inicial con el vehículo ya reparado" title="Restaurar la posición inicial con el vehículo ya reparado"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.3L3 8"/><path d="M3 3v5h5"/></svg></button>
+<button id="tResetRepair" class="plate" type="button" aria-label="Reiniciar en la salida del mapa con el vehículo reparado" title="Reiniciar en la salida del mapa con el vehículo reparado"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.3L3 8"/><path d="M3 3v5h5"/></svg></button>
 </div>
 <div id="menuDrop" class="plate" role="menu">
   <button data-panel="telemetry" role="menuitem">Telemetría por rueda <span class="st" data-st="telemetry"></span></button>
   <button data-panel="help" role="menuitem">Ayuda <span class="st" data-st="help"></span></button>
   <button data-panel="panelVehicle" role="menuitem">Vehículo <span class="st" data-st="panelVehicle"></span></button>
+  <button data-panel="panelEquipment" role="menuitem">Mandos del vehículo <span class="st" data-st="panelEquipment"></span></button>
+  <button data-panel="panelWeather" role="menuitem">Clima <span class="st" data-st="panelWeather"></span></button>
+  <button data-panel="panelParts" role="menuitem">Estado de piezas <span class="st" data-st="panelParts"></span></button>
   <button data-panel="panelTire" role="menuitem">Neumático <span class="st" data-st="panelTire"></span></button>
   <button data-panel="panelDrive" role="menuitem">Tracción y ayudas <span class="st" data-st="panelDrive"></span></button>
   <button data-panel="panelDiff" role="menuitem">Diferenciales <span class="st" data-st="panelDiff"></span></button>
@@ -93,6 +96,7 @@
   <button data-panel="panelControls" role="menuitem">Controles <span class="st" data-st="panelControls"></span></button>
   <button data-panel="panelSlowmo" role="menuitem">Panel cámara lenta <span class="st" data-st="panelSlowmo"></span></button>
   <button data-panel="panelTime" role="menuitem">Tiempo · pausa y rebobinado <span class="st" data-st="panelTime"></span></button>
+  <button data-panel="panelLocations" role="menuitem">Ubicaciones <span class="st" data-st="panelLocations"></span></button>
   <button data-panel="panelSituations" role="menuitem">Situaciones <span class="st" data-st="panelSituations"></span></button>
   <button data-panel="perfBox" role="menuitem">Rendimiento (FPS) <span class="st" data-st="perfBox"></span></button>
   <button data-panel="terrainBox" role="menuitem">Terreno actual <span class="st" data-st="terrainBox"></span></button>
@@ -114,6 +118,10 @@
 </div>
 <div id="stuckBanner">⚠ ATASCADO — probá marcha baja, bloqueo o retroceder</div>
 
+<div id="cockpitDash" hidden aria-label="Indicadores del piloto">
+  <span id="cockpitRev" aria-hidden="true"></span>
+  <b id="cockpitGear">1</b><span id="cockpitSpeed">0 km/h</span><span id="cockpitRPM">3800 rpm</span>
+</div>
 <div id="telemetry" class="plate" style="display:none">
   <h2>TELEMETRÍA POR RUEDA</h2>
   <button class="panelClose" type="button" title="Cerrar panel" aria-label="Cerrar panel">×</button>
@@ -151,6 +159,84 @@
   </div>
 </div>
 
+<section id="panelEquipment" class="plate catPanel" style="display:none" aria-labelledby="equipmentTitle">
+  <h2 id="equipmentTitle">MANDOS DEL VEHÍCULO</h2>
+  <button class="panelClose" type="button" title="Cerrar panel" aria-label="Cerrar panel">×</button>
+  <div class="equipment-scroll">
+    <div class="equipment-summary"><strong id="equipmentVehicle"></strong><span id="equipmentEngineState"></span></div>
+    <p id="equipmentReplay" hidden>Reanudá la simulación para usar los mandos.</p>
+    <div class="equipment-buttons">
+      <button type="button" class="tog" id="equipmentIgnition">Encendido del motor</button>
+      <button type="button" class="tog" id="equipmentLow">Luces bajas</button>
+      <button type="button" class="tog" id="equipmentHigh">Luces altas</button>
+      <button type="button" class="tog" id="equipmentHazards">Balizas</button>
+      <button type="button" class="tog" id="equipmentRain">Luz de lluvia</button>
+      <button type="button" class="tog" id="equipmentParking">Freno de estacionamiento</button>
+      <button type="button" class="tog" id="equipmentPit">Límite de boxes · 80 km/h</button>
+    </div>
+  </div>
+</section>
+
+<section id="panelWeather" class="plate catPanel" style="display:none" aria-labelledby="weatherTitle">
+  <h2 id="weatherTitle">CLIMA</h2>
+  <button class="panelClose" type="button" title="Cerrar panel" aria-label="Cerrar panel">×</button>
+  <div class="equipment-scroll weather-controls">
+    <div class="weather-modes" role="group" aria-label="Condiciones atmosféricas">
+      <button class="tog on" type="button" data-weather="sun" aria-pressed="true">Soleado</button>
+      <button class="tog" type="button" data-weather="cloud" aria-pressed="false">Nublado</button>
+      <button class="tog" type="button" data-weather="drizzle" aria-pressed="false">Llovizna</button>
+      <button class="tog" type="button" data-weather="rain" aria-pressed="false">Lluvia</button>
+      <button class="tog" type="button" data-weather="downpour" aria-pressed="false">Aguacero</button>
+      <button class="tog" type="button" data-weather="hurricane" aria-pressed="false">Huracán</button>
+    </div>
+    <label for="weatherHour">Hora solar <output id="weatherClock" for="weatherHour"></output></label>
+    <input type="range" id="weatherHour" min="0" max="1439" step="1" value="780">
+    <button class="tog on weather-advance" id="weatherAdvance" type="button" aria-pressed="true">Avanzar el sol</button>
+    <label for="weatherWind">Viento <output id="weatherWindSpeed" for="weatherWind"></output></label>
+    <input type="range" id="weatherWind" min="0" max="180" step="1" value="0">
+    <label for="weatherBearing">Viento desde <output id="weatherHeading" for="weatherBearing"></output></label>
+    <input type="range" id="weatherBearing" min="0" max="359" step="1" value="0">
+    <div class="weather-readout"><span id="weatherSurface"></span><span id="weatherDamp"></span></div>
+    <div class="weather-wetness" aria-hidden="true"><i id="weatherWetFill"></i></div>
+    <div class="weather-readout"><span id="weatherTemp"></span><span id="weatherFilm"></span></div>
+  </div>
+</section>
+
+<section id="panelParts" class="plate catPanel" style="display:none" aria-labelledby="partsTitle">
+  <h2 id="partsTitle">ESTADO DE PIEZAS</h2>
+  <button class="panelClose" type="button" title="Cerrar panel" aria-label="Cerrar panel">×</button>
+  <div class="parts-scroll">
+    <div class="parts-views" role="group" aria-label="Vista del vehículo">
+      <button type="button" class="tog on" id="partsBodyView" aria-pressed="true">Carrocería</button>
+      <button type="button" class="tog" id="partsSystemView" aria-pressed="false">Mecánica</button>
+    </div>
+    <div class="parts-diagram" id="partsDiagram" aria-label="Vehículo visto desde arriba" role="group">
+      <div class="parts-direction" aria-hidden="true">↑ Frente</div>
+      <div class="parts-silhouette" aria-hidden="true"></div>
+      <div class="parts-windscreen" aria-hidden="true"></div>
+      <div id="partsHotspots"></div>
+    </div>
+    <div class="parts-legend" aria-label="Escala de estado">
+      <span data-state="healthy">Bien</span><span data-state="wear">Dañada</span>
+      <span data-state="warning">En riesgo</span><span data-state="failed">Fallo</span>
+    </div>
+    <div id="partsFocus" class="parts-focus" data-state="healthy">
+      <div class="parts-focus-line"><strong id="partsFocusName"></strong><span id="partsFocusStatus"></span></div>
+      <div class="parts-reserve" aria-hidden="true"><i id="partsReserveFill"></i></div>
+      <div id="partsFocusDetail"></div>
+      <div id="partsThermal" class="parts-temperature" hidden>
+        <div class="parts-temperature-scale" aria-hidden="true"><i id="partsTemperatureMarker"></i></div>
+        <div id="partsThermalLabel"></div>
+      </div>
+    </div>
+    <details class="parts-list">
+      <summary>Lista de piezas</summary>
+      <div id="partsMap" class="parts-system"></div>
+      <div id="partsSystem" class="parts-system"></div>
+      <div id="partsMounts" class="parts-system"></div>
+    </details>
+  </div>
+</section>
 <div id="panelTire" class="plate catPanel" style="display:none">
   <h2>NEUMÁTICO</h2>
   <button class="panelClose" type="button" title="Cerrar panel" aria-label="Cerrar panel">×</button>
@@ -158,7 +244,9 @@
     <option value="road">De calle (angosto, más presión)</option>
     <option value="at" selected>All-terrain</option>
     <option value="mud">Mud-terrain ancho (flota más)</option>
-    <option value="f1slick">Slick de Fórmula 1 (solo F1 · 305 / 405)</option>
+    <option value="f1slick">F1 · Slick (seco)</option>
+    <option value="f1inter">F1 · Intermedio (húmedo)</option>
+    <option value="f1wet">F1 · Lluvia extrema (agua acumulada)</option>
   </select>
 </div>
 
@@ -170,6 +258,7 @@
     <button class="tog" id="togLock">Bloqueo de diferencial</button>
     <button class="tog" id="togLow">Marcha baja (reductora)</button>
     <button class="tog" id="togTC">Control de tracción</button>
+    <button class="tog" id="togABS">Asistencia de frenado (ABS)</button>
     <button class="tog on" id="togAssist">Contravolante asistido</button>
   </div>
 </div>
@@ -216,31 +305,71 @@
   <div id="timeState" style="margin-top:8px;font-size:11px;color:#bdb49e">● En vivo · grabando</div>
 </div>
 
-<!-- Situaciones de prueba: SOLO botones, sin texto explicativo.
-     Cada botón dispara un sistema general que ya existe (rocas con
-     masa real del registro BODIES, daño por zonas, desprendimiento
-     de ruedas, muerte del motor): ver el bloque SITUACIONES en
-     13-ui.js. -->
-<div id="panelSituations" class="plate catPanel" style="display:none">
-  <h2>SITUACIONES</h2>
+<section id="panelLocations" class="plate catPanel" style="display:none" aria-labelledby="locationsTitle">
+  <h2 id="locationsTitle">UBICACIONES</h2>
   <button class="panelClose" type="button" title="Cerrar panel" aria-label="Cerrar panel">×</button>
-  <div class="togRow" style="margin-top:0">
-    <label>Material de roca <select id="sitStone"><option value="granite">Granito</option><option value="limestone">Caliza</option><option value="sandstone">Arenisca</option></select></label>
-    <button class="tog" id="sitSide">Impacto lateral central</button><button class="tog" id="sitSideSevere">Impacto lateral extremo</button><button class="tog" id="sitLaguna">Laguna Seca · recta de meta</button> <button class="tog" id="sitOval">Óvalo · salir en la recta</button> <button class="tog" id="sitRunway">Salida - recta de 2 km</button><button class="tog" id="sitMudCross">Repetir cruce de barro y agua</button><button class="tog" id="sitSignLow">Impacto al pie del cartel</button>
-    <button class="tog" id="sitSignHigh">Impacto al tablero</button>
-    <button class="tog" id="sitRockHigh">Roca enorme · alta</button>
-    <button class="tog" id="sitRockMid">Roca enorme · media</button>
-    <button class="tog" id="sitRockLow">Roca enorme · baja</button>
-    <button class="tog" id="sitRockShot">Roca disparada</button>
-    <button class="tog" id="sitRain">Lluvia de rocas</button>
-    <button class="tog" id="sitRoof">Roca sobre el techo</button>
-    <button class="tog" id="sitDrop">Caída del vehículo</button>
-    <button class="tog" id="sitFlip">Vuelco</button>
-    <button class="tog" id="sitEngine">Motor muerto</button>
-    <button class="tog" id="sitWheel">Perder una rueda</button>
-    <button class="tog" id="sitClear">Limpiar restos</button>
+  <div class="situations-scroll" tabindex="0" aria-label="Puntos de aparición">
+    <section>
+      <h3>Superficies y pistas</h3>
+      <label for="sitSurface">Aparecer sobre</label>
+      <div class="situations-choice">
+        <select id="sitSurface">
+          <option value="cement">Cemento</option><option value="asphalt">Asfalto</option>
+          <option value="dirt">Tierra</option><option value="grass">Pasto</option>
+          <option value="gravel">Grava</option><option value="sand">Arena</option>
+          <option value="mudShallow">Barro liviano</option><option value="mud">Barro medio</option>
+          <option value="mudDeep">Barro profundo</option><option value="wetmud">Ribera húmeda</option>
+        </select>
+        <button type="button" class="tog" id="sitSurfaceGo">Ir</button>
+      </div>
+      <div class="situations-grid">
+        <button class="tog" id="sitYard">Patio · punto de partida</button>
+        <button class="tog" id="sitLaguna">Laguna Seca · recta de meta</button>
+        <button class="tog" id="sitCorkscrew">Laguna Seca · entrada al Corkscrew</button>
+        <button class="tog" id="sitOval">Óvalo · salir en la recta</button>
+        <button class="tog" id="sitRunway">Salida - recta de 2 km</button>
+      </div>
+    </section>
   </div>
-</div>
+</section>
+
+<section id="panelSituations" class="plate catPanel" style="display:none" aria-labelledby="situationsTitle">
+  <h2 id="situationsTitle">SITUACIONES</h2>
+  <button class="panelClose" type="button" title="Cerrar panel" aria-label="Cerrar panel">×</button>
+  <div class="situations-scroll" tabindex="0" aria-label="Escenarios de conducción y daño">
+    <section>
+      <h3>Ensayos de conducción</h3>
+      <div class="situations-grid">
+        <button class="tog" id="sitBrake">Frenada desde 100 km/h</button>
+        <button class="tog" id="sitSplit">Cemento y grava · 65 km/h</button>
+        <button class="tog" id="sitRollingTurn">Entrada al peralte · 100 km/h</button>
+        <button class="tog" id="sitSlope">Arranque en subida</button>
+        <button class="tog" id="sitMudCross">Repetir cruce de barro y agua</button>
+      </div>
+    </section>
+    <section>
+      <h3>Impactos y averías</h3>
+      <label for="sitStone">Material de roca</label>
+      <select id="sitStone"><option value="granite">Granito</option><option value="limestone">Caliza</option><option value="sandstone">Arenisca</option></select>
+      <div class="situations-grid">
+        <button class="tog" id="sitBarrier">Choque frontal · 80 km/h</button>
+        <button class="tog" id="sitSide">Impacto lateral central</button>
+        <button class="tog" id="sitSideSevere">Impacto lateral extremo</button>
+        <button class="tog" id="sitRockLow">Roca enorme · baja</button>
+        <button class="tog" id="sitRockMid">Roca enorme · media</button>
+        <button class="tog" id="sitRockHigh">Roca enorme · alta</button>
+        <button class="tog" id="sitRockShot">Roca disparada</button>
+        <button class="tog" id="sitRain">Lluvia de rocas</button>
+        <button class="tog" id="sitRoof">Roca sobre el techo</button>
+        <button class="tog" id="sitDrop">Caída del vehículo</button>
+        <button class="tog" id="sitFlip">Vuelco</button>
+        <button class="tog" id="sitEngine">Motor muerto</button>
+        <button class="tog" id="sitWheel">Perder una rueda</button>
+        <button class="tog" id="sitClear">Limpiar restos</button>
+      </div>
+    </section>
+  </div>
+</section>
 
 <div id="panelControls" class="plate catPanel" style="display:none">
   <h2>CONTROLES</h2>
@@ -248,10 +377,10 @@
   <button class="actBtn" id="btnCam" style="margin-top:0"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg><span class="lbl">Cámara: persecución (C)</span></button>
   <button class="actBtn" id="btnOrbit"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(-18 12 12)"/><circle cx="19.6" cy="8.6" r="1.5" fill="currentColor" stroke="none"/></svg><span class="lbl">Cámara libre: orbitá arrastrando (O)</span></button>
   <button class="actBtn" id="btnNoclip"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 8-6 4 6 4V8Z"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg><span class="lbl">Cámara noclip: volá libre por el mapa</span></button>
-  <button class="actBtn" id="btnReset"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.3L3 8"/><path d="M3 3v5h5"/></svg>Reposicionar (R)</button>
+  <button class="actBtn" id="btnReset"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.3L3 8"/><path d="M3 3v5h5"/></svg>Reiniciar en la salida (R)</button>
   <button class="actBtn" id="btnClearRuts">Limpiar surcos del terreno</button>
   <button class="actBtn" id="btnMute"><svg class="ic ic-vol" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg><svg class="ic ic-vol-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg><span class="lbl">Sonido: activado</span></button>
-  <div style="margin-top:8px;font-size:10px;color:#8f8672">Modelos: <a href="https://vinish.dev/free-3d-models/low-poly-cars" target="_blank" rel="noopener" style="color:#ffb454">vinish.dev</a> (CC BY 4.0) · Fórmula: «Formula Racer» de <a href="https://vinish.dev/free-3d-models/racing" target="_blank" rel="noopener" style="color:#ffb454">vinish.dev</a> (CC BY 4.0) · Texturas: Poly Haven (CC0) · Pista Laguna: asfalto <a href="https://polyhaven.com/a/asphalt_track" target="_blank" rel="noopener" style="color:#ffb454">Asphalt Track, Dimitrios Savva</a> y pasto <a href="https://polyhaven.com/a/grass_ground" target="_blank" rel="noopener" style="color:#ffb454">Grass Ground, Charlotte Baglioni</a> (CC0) · Pianos 3D: <a href="https://3dassets.dev/assets/grand-prix-circuit-and-open-wheel-straight-kerb-54fe27ad" target="_blank" rel="noopener" style="color:#ffb454">3DAssets.dev</a> (CC0) · Fotos motor/bajos: Roach350 (CC0) y Agravain (CC BY-SA 3.0), Wikimedia · Audio: Freesound (CC0) · Motor F1: <a href="https://freesound.org/people/rfhache/sounds/44771/">rfhache, F1 BR 06 Engine Starts</a> (fragmento editado, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>) · Contorno de Laguna Seca adaptado del <a href="https://commons.wikimedia.org/wiki/File:Laguna_Seca.svg">plano de Will Pittenger</a> vía pixelsonly-racing-circuits. Contorno adaptado bajo <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a> · Rocas: Link-Boy, InMotionAudio, iwanPlays (CC0, Freesound)</div>
+  <div style="margin-top:8px;font-size:10px;color:#8f8672">Modelos: <a href="https://vinish.dev/free-3d-models/low-poly-cars" target="_blank" rel="noopener" style="color:#ffb454">vinish.dev</a> (CC BY 4.0) · Fórmula: «Formula Racer» de <a href="https://vinish.dev/free-3d-models/racing" target="_blank" rel="noopener" style="color:#ffb454">vinish.dev</a> (CC BY 4.0) · Texturas: Poly Haven (CC0) · Pista Laguna: asfalto <a href="https://polyhaven.com/a/asphalt_track" target="_blank" rel="noopener" style="color:#ffb454">Asphalt Track, Dimitrios Savva</a> y pasto <a href="https://polyhaven.com/a/grass_ground" target="_blank" rel="noopener" style="color:#ffb454">Grass Ground, Charlotte Baglioni</a> (CC0) · Pianos 3D: <a href="https://3dassets.dev/assets/grand-prix-circuit-and-open-wheel-straight-kerb-54fe27ad" target="_blank" rel="noopener" style="color:#ffb454">3DAssets.dev</a> (CC0) · Fotos motor/bajos: Roach350 (CC0) y Agravain (CC BY-SA 3.0), Wikimedia · Audio: Freesound (CC0) · <a href="https://freesound.org/people/Ears68/sounds/150337/" target="_blank" rel="noopener">F1, Ears68</a> · <a href="https://freesound.org/people/PauliusI/sounds/346299/" target="_blank" rel="noopener">Choque, PauliusI</a> · Contorno de Laguna Seca adaptado del <a href="https://commons.wikimedia.org/wiki/File:Laguna_Seca.svg">plano de Will Pittenger</a> vía pixelsonly-racing-circuits. Contorno adaptado bajo <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a> · Rocas: Link-Boy, InMotionAudio, iwanPlays (CC0, Freesound)</div>
 </div>
 
 <div id="gauge" class="plate">
@@ -273,17 +402,18 @@
   Palanca: <b>M</b> automático/manual · <b>E</b> subir marcha · <b>Q</b> bajar marcha (en manual).<br>
   Cámara lenta: <b>T</b> activa / desactiva el modo; la velocidad (0,05× a 1,00×) se regula en su panel, abrible desde el menú ☰.<br>
   Tiempo (grabadora): el juego graba continuamente los últimos <b>90 s</b> de simulación, pero el retroceso está limitado a <b>30 s</b> desde el presente: la arena del reloj se vacía al retroceder y se llena al avanzar, y si se vacía la regresión se detiene. El freno de mano táctil también hace de <b>play</b> pausado en un punto del tiempo, igual que ACELERAR y FRENO. <b>P</b> o el botón de pausa congela el instante. En escritorio, además: <b>K</b> pausa/play, <b>J</b> mantener para rebobinar, <b>L</b> mantener para avanzar (en vivo, <b>L</b> sigue siendo el bloqueo) y <b>H</b> cicla la cámara lenta (0,50× → 0,25× → 1×); al usar cualquiera de estas teclas aparece el panel TIEMPO · GRABADORA, y pausado — también en un punto del pasado — pisar <b>W / S</b> o <b>↑ / ↓</b> reanuda en vivo desde ese punto, igual que los pedales táctiles. <b>Rebobinar es mantener apretado</b> (o la tecla <b>,</b>): mientras lo mantenés, la historia grabada se reproduce hacia atrás en tiempo real — coche, rocas, surcos, daños, agua, olas y hasta las salpicaduras y el humo vuelven a como estaban — y <b>al soltar queda en pausa en ese punto</b>: vos controlás cuánto rebobinás con el tiempo que lo mantenés apretado. <b>Avanzar</b> (o la tecla <b>.</b>) es igual, mantener apretado, y <b>solo si rebobinaste</b>: recorre lo grabado hacia adelante y al soltar pausa en ese punto; <b>nunca acelera</b> el presente, y al llegar al presente <b>queda en pausa</b> — mantenerlo apretado de más no despausa el juego por accidente. Y <b>play</b> (el botón de pausa muestra el triángulo de play cuando está pausado) hace otra cosa: <b>reanuda la simulación EN VIVO desde ese punto exacto de la historia</b> — el juego continúa desde ahí, con el mundo tal como estaba en ese momento, y el futuro grabado más allá de ese punto <b>se sobrescribe</b> a medida que jugás; esa es la gracia de volver en el tiempo. Atajo: pausado en un punto del tiempo, pisar el pedal <b>ACELERAR</b> o el de <b>FRENO</b> también reanuda en vivo desde ese instante, igual que play, y la órbita de controles de tiempo se pliega sola. Al mantener rebobinar o avanzar el recorrido <b>arranca lento y acelera progresivamente</b> mientras lo mantenés (hasta 6×), para ubicarte con precisión sin saltos bruscos. En la botonera móvil todo esto vive bajo el botón de tiempo (el <b>reloj de arena</b>): lo presionás y los controles <b>orbitan a su alrededor</b> con una animación — rebobinar, pausa/play, avanzar y la <b>cámara lenta</b>, que al presionarla alterna entre <b>0,50×</b>, <b>0,25×</b> y <b>1×</b> mostrando siempre la velocidad activa — en un arco sobre la botonera que no tapa el freno de mano ni los pedales; se pueden tocar también con el coche en marcha, con toque largo incluido. Mientras estás en el pasado los pedales no manejan el coche, porque lo que se ve es la grabación — pero pisar ACELERAR o FRENO despausa en vivo desde ese punto, como dice el atajo de arriba.<br>
-  Cámara libre: <b>O</b> o arrastrar sobre el escenario (zoom: rueda / pellizco). Al soltarla, si el coche va andando, la cámara vuelve sola, despacio y sin salto, a la posición de persecución detrás del auto; mientras la estás usando no se mueve sola. Y <b>con el tiempo pausado NO se reacomoda</b>: el regreso es solo manejando en vivo; en pausa la cámara queda libre donde está.<br>
+  Cámara libre: <b>O</b> o arrastrá sobre el escenario. Usá la rueda o el pellizco para acercar o alejar la cámara. El ángulo y la distancia se guardan. Presioná <b>O</b> o <b>C</b> para volver a la vista anterior.<br>
   Cámara <b>noclip</b>: el botón de <b>cámara de video</b> de la esquina superior izquierda (junto a pantalla completa) desata la cámara del vehículo y vuela libre por el mapa: <b>arrastrar</b> mira para todos lados, <b>W A S D / flechas</b> desplazan, <b>Espacio / E</b> sube y <b>Q / C</b> baja, <b>Shift</b> acelera el vuelo y la <b>rueda</b> avanza o retrocede; en táctil, al activarlo <b>se ocultan todos los botones</b> y aparece un <b>joystick analógico</b> abajo a la izquierda: arrastrás el pulgar y la cámara se mueve en esa dirección, con velocidad proporcional a cuánto lo desplazás (con subir/bajar abajo a la derecha), mientras con el <b>otro dedo</b> arrastrás sobre el escenario para <b>mirar alrededor</b> — joystick y mirada funcionan a la vez, con dos dedos. Mientras el noclip está activo las teclas no manejan el coche. Funciona <b>también con el tiempo pausado</b>, para explorar el mapa tranquilo. Al apretarlo de nuevo, la cámara vuelve a la de persecución del vehículo y <b>todos los botones reaparecen</b> como estaban.<br>
   Agarrar el vehículo: hacé <b>click sobre el auto</b> para tomarlo <b>por el punto donde clickeás</b> y arrastralo en 3D — subí el mouse para levantarlo en el aire, y con la <b>rueda</b> mientras lo sostenés lo acercás o lo alejás. El agarre tira de ese punto con fuerza física: el auto péndula, gira y se puede dar vuelta según de dónde lo tomes, y al soltar conserva su velocidad y su giro.<br>
   Agarrar las rocas: hacé <b>click sobre una roca</b> para tomarla igual, por el punto clickeado — pero el agarre respeta su <b>peso real</b>: una roca chica se levanta y se mueve fácil, una gigante (decenas de toneladas) apenas se arrastra o se inclina. Al soltarla conserva su velocidad y su giro.<br>
+  Mover carteles: <b>mantené el clic sobre la chapa o el poste y arrastrá</b>. El arrastre desprende el cartel si está anclado. Usá la rueda mientras lo sostenés para acercarlo o alejarlo.<br>
   Las rocas son cuerpos con peso también contra el suelo: una roca pesada <b>se hunde en el barro o la arena</b> bajo su propio peso y deja su poza marcada, una caída fuerte <b>abre un cráter</b> según su masa y la velocidad del golpe (en suelo duro rebota un poco en vez de clavarse), y entre ellas chocan y se apoyan como cuerpos sólidos.<br>
-  La física es <b>global</b>: todo lo que se mueve es un cuerpo con su masa en el mismo sistema — rocas, conos (4 kg, salen volando), carteles (30 kg, anclados: un golpe fuerte los arranca y caen), restos desprendidos, el auto y el terreno — y <b>todo choca con todo</b> con la misma ley de impulso y fricción, sin casos especiales por par de objetos. Una roca posada sobre el auto <b>carga la suspensión</b> con su peso y la fricción la agarra al panel: el auto puede <b>cargarla y llevarla</b> si acelera suave; si el golpe o la masa superan el agarre, se desliza y cae como lo haría en la realidad.<br>
+  La física es <b>global</b>: las rocas, los conos, los carteles, las piezas desprendidas y el auto chocan y se apoyan con las mismas reglas de impulso y fricción. Una roca posada sobre el auto <b>carga la suspensión</b> con su peso. El auto puede llevarla si acelera suavemente, y la roca puede deslizarse y caer si cede el agarre.<br>
   Caídas: aterrizar de una caída alta puede <b>dañar el amortiguador</b> de la rueda que recibe el golpe (esa esquina queda blanda, rebotona y más baja), y una caída muy severa daña la suspensión completa y los bajos. El daño se ve en el aviso de daños y en la telemetría por rueda; se repara con el botón Reparar.<br>
   Motor: si el daño global es severo (integridad media ≤ 40 %) o el frente queda destruido (≤ 8 %), el <b>motor muere</b>: sin potencia, el acelerador no responde y las rpm caen a cero — el auto solo rueda o lo mueven — hasta reparar con el botón Reparar. Las <b>rocas suenan</b>: golpe según la energía del impacto y rodadura continua mientras ruedan en contacto.<br>
   Paredes y taludes: una pendiente de hasta <b>50°</b> se monta rodando; más empinada es una <b>pared</b> y el contacto se resuelve con la normal real de la cara y la resistencia del suelo — si el suelo cede, se excava y la pared se rompe; si aguanta más que la chapa, la carrocería se abolla. El neumático que gira araña la cara y puede trepar si hay agarre y par. Al este del camino central hay <b>taludes de prueba</b>: tierra 25° y 40°, pared de tierra y pared de barro de 70°.<br>Chasis contra el suelo: los puntos de contacto de la carrocería se <b>miden del modelo cargado</b> (su piso real, sus extremos y su techo), igual para todos los vehículos: la panza se apoya sobre su superficie verdadera y no atraviesa el suelo — en suelo duro el apoyo rígido entra casi al contacto porque el material no cede; en suelo blando la panza sí puede hundirse y labrar hasta donde aguanta el material, y ahí el auto se atasca apoyado en la panza.<br>Zonas: <b style="color:#c9a06a">arena →</b> este · <b style="color:#8a6a48">barro →</b> oeste en 3 niveles (liviano al sur, medio, profundo al norte) · <b style="color:#5ec8e6">río ↓</b> al norte, con orillas de barro húmedo · <b>saltos</b> al fondo para probar la suspensión.<br><b style="color:#d7dcde">Pista de cemento</b>: un anillo que rodea todo el escenario, con niveles — sur a ras de suelo (0 m), este a 0,9 m, oeste a 1,8 m y norte a 2,7 m — unidos por rampas en las esquinas; agarre alto y sin deformación, y cruza el río por calzadas elevadas.<br>
   <b style="color:#d7dcde">Pista de velocidad</b>: pegada al este del mapa hay una recta enorme de cemento — unos 760 m de largo por 110 m de ancho — para probar los vehículos a máxima marcha. Se llega <b>manejando</b>: salí por la <b>puerta de la berma este</b> (el hueco entre las dos bermas, señalado con el cartel «VELOCIDAD» y dos conos), cruzá la franja de empalme que baja suave hasta la losa y acelerá. Es el mismo cemento de la pista perimetral: agarre alto (μ 0,92), sin deformación ni agua, con líneas de borde pintadas; a los costados hay hombros de grava y al final de la recta el borde del mundo frena como en la berma.<br>
-  Fórmula 1 (panel Vehículo): monoplaza de ruedas descubiertas, el más rápido en cemento y asfalto — pero va a 10 cm del suelo, con suspensión corta y rígida y tracción trasera (al elegirlo se desconecta el 4×4): el piso roza y se atasca en tierra suelta y barro, y el agua le llega enseguida al motor. Es el único con piezas y sonido PROPIOS: slicks suyos (305 mm delante, 405 detrás — el selector de neumático queda fijo en su slick), piso plano de carbono con difusor en vez del bastidor de los otros coches, monocasco de carbono bajo la cubierta del motor (nada de la foto del vano de los demás), cárter trasero y el sonido de un motor de F1 REAL: una grabación de un V8 2,4 en Brasil 2006 (rfhache, Freesound, CC BY 4.0) en bucle sin costura, cuyo tono sigue las revoluciones hasta el corte de 13 500 rpm.<br>
+  Fórmula 1 (panel Vehículo): monoplaza de ruedas descubiertas, el más rápido en cemento y asfalto — pero va a 10 cm del suelo, con suspensión corta y rígida y tracción trasera (al elegirlo se desconecta el 4×4): el piso roza y se atasca en tierra suelta y barro, y el agua le llega enseguida al motor. Tiene sus propias piezas: slicks (305 mm delante, 405 detrás — el selector de neumático queda fijo en su slick), piso plano de carbono con difusor en vez del bastidor de los otros coches, monocasco de carbono bajo la cubierta del motor (nada de la foto del vano de los demás), cárter trasero y un motor sonoro por capas de V8 grabados, cuyo tono sigue las revoluciones. Los slicks salen precalentados. El control de tracción y el ABS del juego arrancan activados y se pueden apagar por separado para probar el monoplaza sin ayudas. La rodadura, el deslizamiento y la frenada aportan calor, y el agua enfría la banda. Consultá el diagnóstico en Estado de piezas.<br>
   En móvil: girá el teléfono a <b>horizontal</b> y la interfaz se adapta sola a pantalla ancha — pedales a las esquinas de abajo, velocímetro y terreno compactos arriba, paneles en columnas laterales con scroll — y al volver a vertical todo regresa a su disposición. La botonera táctil trae accesos directos de solo icono (todos SVG, sin emojis), presionables también con el coche en marcha: el botón de tiempo (el <b>reloj de arena</b>), cuyos controles de la grabadora <b>orbitan a su alrededor</b> con una animación, en un arco que no tapa ningún otro botón — rebobinar y avanzar se mantienen apretados y al soltar quedan en pausa en ese punto, pausa/play reanuda en vivo desde el punto exacto si estás en el pasado, y pausado en un punto del tiempo los pedales <b>ACELERAR</b> y <b>FRENO</b> también despausan desde ahí y pliegan la órbita — y la <b>cámara lenta</b>, que al presionarla alterna entre 0,50×, 0,25× y 1× mostrando la velocidad activa (sincronizada con la tecla T y el panel). El freno de mano táctil es la <b>palanca</b> sobre los botones de dirección. La <b>pantalla completa</b> tiene su botón en la esquina superior izquierda, junto al Menú: entra al tocarlo y sale al tocarlo de nuevo o con el gesto del sistema; en esa misma esquina está <b>restaurar</b> (vuelve a la posición inicial con todo el daño reparado, en un toque), junto a la cámara noclip.
 </div>
 
@@ -377,22 +507,35 @@ window.addEventListener('error',function(e){var b=document.getElementById('errBo
 <script>__bootProgress(0.52,'Assets del juego')</script>
 <script src="assets/js/02-utils.js"></script>
 <script>__bootProgress(0.55,'Utilidades')</script>
+<script src="assets/js/03-weather.js"></script>
 <script src="assets/js/03-terrain.js"></script>
 <script>__bootProgress(0.61,'Terreno y suelos')</script>
 <script src="assets/js/04-scene.js"></script>
+<script src="assets/js/04-terrain-render.js"></script>
+<script src="assets/js/04-track-render.js"></script>
+<script src="assets/js/04-weather-render.js"></script>
+<script src="assets/js/04-water-render.js"></script>
+<script src="assets/js/04-tyre-marks.js"></script>
 <script>__bootProgress(0.69,'Escena y materiales')</script>
 <script src="assets/js/05-vehicle-visual.js"></script>
 <script>__bootProgress(0.73,'Modelo del vehículo')</script>
 <script src="assets/js/06-damage.js"></script>
+<script src="assets/js/06-bodywork.js"></script>
+<script src="assets/js/06-rigid-bodies.js"></script>
+<script src="assets/js/06-scenery.js"></script>
 <script>__bootProgress(0.79,'Daños y cuerpos')</script>
 <script src="assets/js/07-particles.js"></script>
+<script src="assets/js/07-wind-dust.js"></script>
 <script>__bootProgress(0.82,'Partículas')</script>
 <script src="assets/js/vehicle-dynamics.js"></script>
 <script>__bootProgress(0.85,'Dinámica del vehículo')</script>
+<script src="assets/js/08-vehicle-lamps.js"></script>
 <script src="assets/js/08-vehicles.js"></script>
+<script src="assets/js/09-tyre-heat.js"></script>
 <script>__bootProgress(0.87,'Vehículos')</script>
 <script src="assets/js/09-physics-state.js"></script>
 <script>__bootProgress(0.89,'Estado físico')</script>
+<script src="assets/js/10-engine-audio.js"></script>
 <script src="assets/js/10-audio.js"></script>
 <script>__bootProgress(0.92,'Audio')</script>
 <script src="assets/js/11-physics.js"></script>
@@ -400,9 +543,17 @@ window.addEventListener('error',function(e){var b=document.getElementById('errBo
 <script src="assets/js/12-input.js"></script>
 <script>__bootProgress(0.96,'Controles')</script>
 <script src="assets/js/13-ui.js"></script>
+<script src="assets/js/13-situations.js"></script>
+<script src="assets/js/13-vehicle-equipment.js"></script>
+<script src="assets/js/13-weather-ui.js"></script>
+<script src="assets/js/13-parts-panel.js"></script>
 <script>__bootProgress(0.97,'Interfaz')</script>
+<script src="assets/js/15-replay-effects.js"></script>
 <script src="assets/js/15-time.js"></script>
+<script src="assets/js/15-time-ui.js"></script>
 <script>__bootProgress(0.98,'Tiempo · grabadora')</script>
+<script src="assets/js/13-preferences.js"></script>
+<script src="assets/js/14-camera.js"></script>
 <script src="assets/js/14-main.js"></script>
 </body>
 </html>

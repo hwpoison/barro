@@ -2,23 +2,34 @@
 /* ---------------- VEHICLES ---------------- */
 // Cada ficha declara montaje visual, ejes motrices, mecánica y mezcla de audio.
 const VEHICLES={
-  van:{name:'Miniván',model:{file:'assets/models/minivan.glb',scale:2,body:['van_with_wheels_and_lights','lights_brakes','lights_head'],wheels:['wheel_fl','wheel_fr','wheel_bl','wheel_br']},
-    drive:'front',audio:{pitch:1.18,roll:.88,squeal:.82,impact:.90},mass:1650,engineTorque:245,redline:6200,wheelbase:2.655,track:1.824,radius:.462,clearance:.17,
+  van:{equipment:{lamps:{head:1,tail:0}},name:'Miniván',model:{file:'assets/models/minivan.glb',scale:2,body:['van_with_wheels_and_lights','lights_brakes','lights_head'],wheels:['wheel_fl','wheel_fr','wheel_bl','wheel_br']},
+    drive:'front',audio:{roll:.88,squeal:.82,impact:.90,engineLayers:[
+      {path:'assets/audio/recorded-van-idle.wav',rpm:602,band:[0,0,1100,2100]},
+      {path:'assets/audio/recorded-van-pull.wav',rpm:1408,band:[1100,2100,Infinity,Infinity]}
+    ]},mass:1650,engineTorque:245,redline:6200,wheelbase:2.655,track:1.824,radius:.462,clearance:.17,
     spring:35000,damping:3400,travel:.24,color:0x428aa0,len:4.38,wid:2.70,bodyH:.83,cabin:true,hardware:{suspension:'wishbone',engineBay:'block'}},
 
-  buggy:{model:{file:'assets/models/rally.glb',radius:0.33,bumpTravel:0.14},structure:{skin:'alloy',frame:'steel',gauge:.00085,railWall:.0025,railHeight:.15},hardware:{suspension:'wishbone',engineBay:'block'},name:'Buggy',mass:780, engineTorque:210,redline:6800,wheelbase:2.45,track:1.55,radius:0.36,clearance:0.34,
+  buggy:{equipment:{lamps:{head:'Headlight',tail:'Taillight'}},audio:{engineLayers:[
+      {path:'assets/audio/recorded-buggy-pull.wav',rpm:2672,band:[0,0,3500,5200]},
+      {path:'assets/audio/recorded-buggy-sport.wav',rpm:6050,band:[3500,5200,Infinity,Infinity]}
+    ]},model:{file:'assets/models/rally.glb',radius:0.33,bumpTravel:0.14},structure:{skin:'alloy',frame:'steel',gauge:.00085,railWall:.0025,railHeight:.15},hardware:{suspension:'wishbone',engineBay:'block'},name:'Buggy',mass:780, engineTorque:210,redline:6800,wheelbase:2.45,track:1.55,radius:0.36,clearance:0.34,
     spring:26000,damping:2600,travel:0.42,color:0xe86a1e,len:3.5,wid:1.85,bodyH:0.55,cabin:false},
-  suv:{model:{file:'assets/models/suv.glb',radius:0.38,bumpTravel:0.11},structure:{skin:'steel',frame:'steel',gauge:.0011,railWall:.0035,railHeight:.18},hardware:{suspension:'axle',engineBay:'photo'},name:'SUV 4×4',mass:1950,engineTorque:420,redline:5600,wheelbase:2.80,track:1.62,radius:0.37,clearance:0.27,
+  suv:{equipment:{lamps:{head:'Headlight',tail:'Taillight',hazards:'Indicator'}},audio:{engineLayers:[
+      {path:'assets/audio/recorded-suv-idle.wav',rpm:695,band:[0,0,1350,2500]},
+      {path:'assets/audio/recorded-suv-pull.wav',rpm:1622,band:[1350,2500,Infinity,Infinity]}
+    ]},model:{file:'assets/models/suv.glb',radius:0.38,bumpTravel:0.11},structure:{skin:'steel',frame:'steel',gauge:.0011,railWall:.0035,railHeight:.18},hardware:{suspension:'axle',engineBay:'photo'},name:'SUV 4×4',mass:1950,engineTorque:420,redline:5600,wheelbase:2.80,track:1.62,radius:0.37,clearance:0.27,
     spring:42000,damping:3800,travel:0.30,color:0x2e6da4,len:4.3,wid:1.95,bodyH:0.72,cabin:true},
-  truck:{model:{file:'assets/models/truck.glb',radius:0.4,bumpTravel:0.1},structure:{skin:'steel',frame:'steel',gauge:.0014,railWall:.0045,railHeight:.22},hardware:{suspension:'axle',engineBay:'photo',spare:true},name:'Camioneta cargada',mass:3400,engineTorque:640,redline:4200,wheelbase:3.20,track:1.70,radius:0.40,clearance:0.30,
+  truck:{equipment:{lamps:{head:'Headlight',tail:'Taillight'}},audio:{engineLayers:[
+      {path:'assets/audio/recorded-pickup-idle.wav',rpm:599,band:[0,0,1150,2200]},
+      {path:'assets/audio/recorded-pickup-pull.wav',rpm:1814,band:[1150,2200,Infinity,Infinity]}
+    ]},model:{file:'assets/models/truck.glb',radius:0.4,bumpTravel:0.1},structure:{skin:'steel',frame:'steel',gauge:.0014,railWall:.0045,railHeight:.22},hardware:{suspension:'axle',engineBay:'photo',spare:true},name:'Camioneta cargada',mass:3400,engineTorque:640,redline:4200,wheelbase:3.20,track:1.70,radius:0.40,clearance:0.30,
     spring:68000,damping:5600,travel:0.26,color:0x707a4a,len:5.0,wid:2.05,bodyH:0.8,cabin:true,bed:true},
   /* Fórmula 1: monoplaza de ruedas descubiertas (modelo «Formula Racer»
      de vinish.dev, CC BY 4.0). Parámetros de un F1 moderno llevados a la
      escala del juego: 800 kg, batalla larga (3,60 m), despeje mínimo
      (0,10 m — el piso roza en tierra suelta y se atasca en barro),
      suspensión muy rígida y de recorrido corto (0,14 m), corte a
-     13 500 rpm y mucha carga aerodinámica convertida en resistencia
-     (cdA 1,15: sin ala que empuje en este motor, el ala frena). Es
+     13 500 rpm, carga aerodinámica repartida por eje y arrastre por configuración. Es
      tracción trasera: al elegirlo, 13-ui desconecta el 4×4.
      PROPIO DEL F1 (no comparte piezas con los otros coches):
      · tyreW: anchos REALES de sus slicks, medidos del GLB —
@@ -33,9 +44,16 @@ const VEHICLES={
        y sus bajos un piso plano de carbono (05/06), y su sonido de
        motor es una grabación real de un V8 de F1 (10-audio): nada
        de la foto del vano Toyota ni del diésel de los demás. */
-  f1:{audio:{assets:{engineLoop:"assets/audio/engine-f1-rfhache.ogg"}},gearbox:{ratios:[0,5.8,4.3,3.45,2.88,2.48,2.18,1.96,1.80],final:3.35,shift:.11,lowRange:false},liftArea:1.7,model:{file:'assets/models/f1.glb',radius:0.36,bumpTravel:0.06},drive:'rear',fixedTire:'f1slick',structure:{skin:'laminate',frame:'laminate',gauge:.0017,railWall:.006,railHeight:.20},hardware:{suspension:'pushrod',suspensionVisual:'model',floor:'carbon',engineBay:'rearBlock',sound:'race'},name:'Fórmula 1',mass:800,engineTorque:520,redline:13500,wheelbase:3.60,track:1.58,radius:0.36,clearance:0.10,
-    spring:52000,damping:4200,travel:0.14,color:0xa50e1e,len:5.9,wid:1.95,bodyH:0.5,cabin:false,cdA:1.15,
+  f1:{equipment:{lamps:{rain:'Lamp_Red'},pitSpeed:80/3.6},audio:{race:true,engineLayers:[
+      {path:'assets/audio/engine-f1-ears68-idle.wav',rpm:6716,band:[0,0,7400,10100]},
+      {path:'assets/audio/recorded-f1-mid.wav',rpm:11250,band:[7400,10100,10800,13100]},
+      {path:'assets/audio/engine-f1-ears68-load.wav',rpm:15034,band:[10800,13100,Infinity,Infinity]}
+    ]},gearbox:{ratios:[0,5.8,4.3,3.45,2.88,2.48,2.18,1.96,1.80],final:3.35,shift:.11,lowRange:false},aero:{frontWing:.72,rearWing:1.02,floor:1.70,floorFront:.46,inducedDrag:.085},steering:{lockMax:.39,lockSpeedRef:24,ackermann:.65},model:{file:'assets/models/f1.glb',radius:0.36,bumpTravel:0.06},drive:'rear',tyreOptions:['f1slick','f1inter','f1wet'],structure:{skin:'laminate',frame:'laminate',gauge:.0017,railWall:.006,railHeight:.20},hardware:{suspension:'pushrod',suspensionVisual:'model',floor:'carbon',engineBay:'rearBlock',sound:'race'},name:'Fórmula 1',mass:800,engineTorque:520,redline:13500,wheelbase:3.60,track:1.58,radius:0.36,clearance:0.10,
+    spring:52000,damping:4200,travel:0.14,color:0xa50e1e,len:5.9,wid:1.95,bodyH:0.5,cabin:false,cdA:.97,
+    engineIdle:3800,driverView:{modelEye:[0,.93,-.24],fallbackEye:[0,.25,.24],pitch:-.10,near:.045},
     tyreW:[0.305,0.405],
+    brakes:{frontBias:.64,capacity:2.05,handbrake:0},engineBrakeFactor:.047,
+    roadAssist:true,
     damageProfile:{mounts:[
       {part:'bumperF',label:'alerón delantero',zone:'frente',limit:58,max:[1,1,.15],massFraction:.012},
       {part:'hood',label:'cubierta del motor',zone:'atras',limit:28,min:[.2,.38,.54],max:[.8,1,.83],up:.18,pins:[[-.20,.42,.23],[.20,.42,.23]],massFraction:.009},
@@ -47,16 +65,22 @@ function hardware(){return spec.hardware||{};}
 function engineZone(){return sumpSpec()?.zone||(hardware().engineBay==='rearBlock'?'atras':'frente');}
 function engineZ(){return (sumpSpec()?.z??(engineZone()==='atras'?.30:-.29))*spec.len;}
 const TIRES={
-  road:{firmGrip:1.06,looseGrip:0.91,name:'calle',width:0.24,muMul:0.92,pressMul:1.25},
-  at:{firmGrip:1,looseGrip:1,name:'all-terrain',width:0.285,muMul:1.0,pressMul:1.0},
-  mud:{firmGrip:0.94,looseGrip:1.08,name:'mud-terrain',width:0.34,muMul:1.06,pressMul:0.78},
-  /* Slick del Fórmula 1: sin dibujo, compuesto blando de mucho
-     agarre en seco y presión alta (se clava en blando). Su width
-     nominal solo alimenta los pocos sitios SIN rueda concreta
-     (roce del chasis, surco genérico): el ancho por rueda manda
-     spec.tyreW vía tyreWidth(w). Solo lo usa el F1: 13-ui lo
-     impone al elegirlo y bloquea el selector de neumático. */
-  f1slick:{firmGrip:1.14,looseGrip:.83,filmLoss:.50,name:'slick F1',width:0.355,muMul:1.0,pressMul:1.1}
+  road:{firmGrip:1.06,looseGrip:0.91,name:'calle',width:0.24,muMul:0.92,pressMul:1.25,
+    thermal:{start:22,cold:5,min:32,max:72,hot:125,coldLoss:.14,hotLoss:.24,capacity:4400,hysteresis:.008}},
+  at:{firmGrip:1,looseGrip:1,name:'all-terrain',width:0.285,muMul:1.0,pressMul:1.0,
+    thermal:{start:22,cold:0,min:28,max:68,hot:122,coldLoss:.11,hotLoss:.24,capacity:5200,hysteresis:.011}},
+  mud:{firmGrip:0.94,looseGrip:1.08,name:'mud-terrain',width:0.34,muMul:1.06,pressMul:0.78,
+    thermal:{start:22,cold:0,min:24,max:64,hot:116,coldLoss:.10,hotLoss:.25,capacity:5900,hysteresis:.016}},
+  // Caudal por cubierta (m³/s) a 300 km/h, aproximado a partir de los datos de Pirelli.
+  f1slick:{firmGrip:1.42,looseGrip:.60,filmLoss:.52,kPeak:.09,aPeak:.085,slideRatio:.73,
+    name:'slick F1',width:0.355,muMul:1.0,pressMul:1.1,race:{drain:0,tread:0},
+    thermal:{start:75,cold:24,min:90,max:115,hot:156,coldLoss:.34,hotLoss:.32,capacity:2600,hysteresis:.011}},
+  f1inter:{firmGrip:1.23,looseGrip:.72,filmLoss:.29,kPeak:.10,aPeak:.10,slideRatio:.77,
+    name:'intermedio F1',width:0.355,muMul:1,pressMul:1,race:{drain:.038,tread:.42,mark:0x36bd54},
+    thermal:{start:55,cold:19,min:65,max:90,hot:121,coldLoss:.25,hotLoss:.36,capacity:2450,hysteresis:.018}},
+  f1wet:{firmGrip:1.05,looseGrip:.78,filmLoss:.19,kPeak:.11,aPeak:.11,slideRatio:.81,
+    name:'lluvia extrema F1',width:0.355,muMul:1,pressMul:1,race:{drain:.076,tread:.65,mark:0x3488ed},
+    thermal:{start:43,cold:15,min:48,max:72,hot:102,coldLoss:.20,hotLoss:.40,capacity:2350,hysteresis:.023}}
 };
 /* Ancho de la cubierta de UNA rueda: si el vehículo declara los
    suyos por eje (spec.tyreW = [delantero, trasero], caso del F1),
@@ -67,6 +91,7 @@ const TIRES={
 function tyreWidth(w){ return spec.tyreW?(w&&w.front?spec.tyreW[0]:spec.tyreW[1]):tire.width; }
 let spec=VEHICLES.suv, tire=TIRES.at;
 const MODEL_FILES=Object.fromEntries(Object.entries(VEHICLES).map(([key,v])=>[key,v.model.file]));
+function engineIdleRpm(){return spec.engineIdle??850;}
 function driven(w){return spec.drive==='front'?w.front:spec.drive==='rear'?!w.front:opts.awd||!w.front;}
 let specKey='suv';
 /* Red de seguridad del spec activo: spec y specKey se cambian
@@ -217,8 +242,7 @@ function buildVehicleMesh(s){
   }
   const bumperF=new THREE.Mesh(new THREE.BoxGeometry(s.wid,0.18,0.14),dark);bumperF.position.set(0,s.clearance+0.12,s.len/2+0.05);grp.add(bumperF);
   const bumperR=bumperF.clone();bumperR.position.z=-s.len/2-0.05;grp.add(bumperR);
-  const lightMat=new THREE.MeshStandardMaterial({color:0xfff2b0,emissive:0xffdf80,emissiveIntensity:0.7});
-  [-1,1].forEach(sg=>{const l=new THREE.Mesh(new THREE.BoxGeometry(0.3,0.12,0.05),lightMat);l.position.set(sg*s.wid*0.32,s.clearance+s.bodyH*0.62,s.len/2+0.02);grp.add(l);});
+  const lighting=buildFallbackLamps(grp,s);
   // Lower the body shell toward the wheels (physics origin sits ~wheel radius above ground contact)
   // and turn it 180°: the model was authored facing +Z, the physics forward is -Z.
   const bodyG=new THREE.Group(); [...grp.children].forEach(c=>bodyG.add(c)); bodyG.position.y=-0.45; bodyG.rotation.y=Math.PI; grp.add(bodyG);
@@ -244,7 +268,7 @@ function buildVehicleMesh(s){
     hub.rotation.z=Math.PI/2;spinG.add(hub);
     grp.add(wg); wheelGroups.push({wg,steerG,spinG});
   }
-  return {grp,wheelGroups};
+  return {grp,wheelGroups,lighting};
 }
 let vehMesh=buildVehicleMesh(spec);
 let _meshToken=0;
@@ -256,7 +280,12 @@ function applyRealModel(meshObj,key){
     const bodyNode=glb.byName[names[0]]; if(!bodyNode||bodyNode.mesh==null)return;
     // Body: GLB faces +Z with origin on the ground; physics forward is -Z.
     const bodyHolder=new THREE.Group();
-    for(const name of names){const n=glb.byName[name];if(n?.mesh!=null)bodyHolder.add(glb.buildMesh(n.mesh));}
+    const bodyMeshes=[];
+    for(const name of names){
+      const n=glb.byName[name];if(n?.mesh==null)continue;
+      const part=glb.buildMesh(n.mesh);
+      bodyMeshes.push({index:n.mesh,part});bodyHolder.add(part);
+    }
     bodyHolder.scale.setScalar(model.scale??1);
     bodyHolder.rotation.y=Math.PI;
     const compNom=clamp(spec.mass*9.81/4/spec.spring,0,spec.travel);
@@ -272,11 +301,25 @@ function applyRealModel(meshObj,key){
       wg.spinG.children.forEach(c=>c.visible=false);
       const holder=new THREE.Group();
       if(wn.rotation)holder.rotation.y=Math.PI; // right-side wheels are authored flipped
-      holder.scale.setScalar(model.scale??1);holder.add(glb.buildMesh(wn.mesh));
+      const wheel=glb.buildMesh(wn.mesh),mark=tire.race?.mark;
+      if(mark&&spec.tyreOptions){
+        glb.json.meshes[wn.mesh].primitives.forEach((primitive,j)=>{
+          if(glb.json.materials[primitive.material]?.name!=='Tyre_Mark_Yellow')return;
+          const mesh=wheel.children[j];
+          mesh.material=mesh.material.clone();
+          mesh.material.color.setHex(mark);
+        });
+      }
+      holder.scale.setScalar(model.scale??1);holder.add(wheel);
       holder.rotation.y+=Math.PI; // face -Z like the body
       wg.spinG.add(holder);
     });
+    meshObj.lighting=bindModelLamps(glb,bodyMeshes,bodyHolder,spec.equipment?.lamps);
     fitWheelArches(meshObj,key,bodyHolder); // tope real rueda↔pasarruedas (05-vehicle-visual)
+    if(spec.driverView?.modelEye){
+      bodyHolder.updateMatrix();
+      meshObj.driverEyeLocal=V3().fromArray(spec.driverView.modelEye).applyMatrix4(bodyHolder.matrix);
+    }
     meshObj._realModel=true;
     if(typeof addUnderbodyPlate==='function')addUnderbodyPlate(); // real underbody photo on the floor pan
   }).catch(e=>{ /* keep procedural fallback */ console.warn('Modelo GLB no cargó:',e.message); if(typeof addUnderbodyPlate==='function')addUnderbodyPlate(); });

@@ -64,7 +64,7 @@ const pMat=new THREE.ShaderMaterial({
     'void main(){ vC=aCol; vA=aAlpha; vR=aRot; vK=aKind; vSt=aStretch;',
     '  vec4 mv=modelViewMatrix*vec4(position,1.0);',
     // Orientación en pantalla tomada de la velocidad proyectada de la gota.
-    '  if(aKind==1.0 || aKind==3.0 || aKind==9.0 || aKind==11.0){vec3 vel=mat3(modelViewMatrix)*aVelocity;',
+    '  if(aKind==1.0 || aKind==3.0 || aKind==9.0 || aKind==11.0 || aKind==13.0){vec3 vel=mat3(modelViewMatrix)*aVelocity;',
     '    vec2 dir=vel.xy+mv.xy*(vel.z/max(0.01,-mv.z));',
     '    if(dot(dir,dir)>0.0001)vR=atan(dir.x,dir.y);}',
     '  gl_PointSize=aSize*(uScale/max(1.0,-mv.z));',
@@ -80,7 +80,11 @@ const pMat=new THREE.ShaderMaterial({
     '  vec3 col=vC; float a=0.0;',
     // Gotas y láminas dejan ver el fondo. Un borde estrecho y un reflejo
     // localizado describen su curvatura; la neblina tiene menor espesor óptico.
-    '  if(vK>7.5){',
+    '  if(vK>12.5){',
+    '    float d=length(rp*vec2(1.65,1.0));',
+    '    float n=texture2D(uTex,rp*0.5+0.5).r;',
+    '    a=(1.0-smoothstep(0.06,0.96,d+(0.52-n)*0.55))*(0.30+0.70*n);',
+    '  }else if(vK>7.5){',
     '    vec2 q=rp; float edge; float glint; float thickness;',
     '    if(vK>11.5){',
     '      float n=texture2D(uTex,rp*0.5+0.5).r;',
@@ -155,6 +159,7 @@ const pGeoBuffers=Object.values(pGeo.attributes);
 for(const attr of pGeoBuffers)attr.setUsage(THREE.DynamicDrawUsage);
 pGeo.setDrawRange(0,0);
 let pCursor=0;
+const FX_WIND_DUST=13;
 const _c=new THREE.Color();
 /* ---- Hull collision for splash particles -------------------------
    Splash particles used to fly THROUGH the body and out of the
@@ -233,7 +238,7 @@ function spawnParticle(x,y,z,vx,vy,vz,hex,life,grav,opt){
   if(p.kind===1){ p.size=0.09+Math.random()*0.13; p.alpha0=0.85; p.rot=0; p.rotV=0; }        // droplets: small, glassy
   else if(p.kind===2){ p.size=0.05+Math.random()*0.07; p.alpha0=1.0; p.rot=0; p.rotV=0; }     // sparks: tiny
   else if(p.kind===3){ p.size=0.18+Math.random()*0.14; p.alpha0=0.85; p.rot=(Math.random()-0.5)*0.9; p.rotV=(Math.random()-0.5)*1.5; } // sheets/filaments
-  else if(p.kind===4){ p.size=0.5+Math.random()*0.5; p.alpha0=0.16; p.rot=Math.random()*6.28; p.rotV=(Math.random()-0.5)*0.4; }        // mist
+  else if(p.kind===4||p.kind===FX_WIND_DUST){ p.size=0.5+Math.random()*0.5; p.alpha0=0.16; p.rot=Math.random()*6.28; p.rotV=(Math.random()-0.5)*0.4; }
   else { p.size=0.15+Math.random()*0.23; p.alpha0=0.96; p.rot=Math.random()*6.28; p.rotV=(Math.random()-0.5)*7; } // clumps: bigger, tumbling
   if(opt&&opt.size)p.size=opt.size;
   if(opt&&opt.alpha!==undefined)p.alpha0=opt.alpha;
@@ -371,6 +376,16 @@ function updateSprayVelocity(i,p){
   pVelocity[i*3]=p.vx;pVelocity[i*3+1]=p.vy;pVelocity[i*3+2]=p.vz;
 }
 const _dropWater={};
+function writeSprayAppearance(i,p){
+  const remain=p.life/p.maxLife, age=1-remain, fadeIn=Math.min(1,age/0.05);
+  pRot[i]=p.rot; pStretch[i]=0; pSize[i]=p.size;
+  if(p.kind===1){ pAlpha[i]=p.alpha0*fadeIn*Math.min(1,remain/0.32); pStretch[i]=p.vy<0?clamp(-p.vy*0.06,0,0.65):clamp(p.vy*0.02,0,0.2); }
+  else if(p.kind===2){ pAlpha[i]=p.alpha0*fadeIn*remain; }
+  else if(p.kind===3){ pAlpha[i]=p.alpha0*fadeIn*Math.min(1,remain/0.45); pStretch[i]=clamp(Math.hypot(p.vx,p.vy,p.vz)*0.10,0.3,1.5); }
+  else if(p.kind===4){ pAlpha[i]=p.alpha0*fadeIn*Math.pow(remain,1.2); pSize[i]=p.size*(1+age*1.7); }
+  else if(p.kind===FX_WIND_DUST){pAlpha[i]=p.alpha0*sstep(0,.20,age)*remain;pSize[i]=p.size*(1+age*.7);}
+  else { pAlpha[i]=p.alpha0*fadeIn*Math.min(1,remain/0.14); }
+}
 function stepParticles(dt){
   pGeo.userData.replayClean=false;
   const range=pGeo.drawRange,previousStart=range.start,end=previousStart+range.count;
@@ -379,9 +394,14 @@ function stepParticles(dt){
   for(let i=range.start;i<end;i++){const p=parts[i];if(p.life<=0)continue;p.life-=dt;
     // La bruma y el polvo pierden velocidad horizontal en el aire; los granos
     // y las briznas conservan más impulso, las piedras siguen su arco balístico.
-    const drag=p.kind===FX_CLOUD?3.2:p.kind===FX_BLADE?1.9:p.kind===FX_GRAIN?0.85:0;
-    const air=1/(1+drag*dt);p.vx*=air;p.vz*=air;
+    const windDust=p.kind===FX_WIND_DUST;
+    const ground=windDust?groundHeight(pPos[i*3],pPos[i*3+2]):0;
+    const drag=windDust?6:p.kind===FX_CLOUD?3.2:p.kind===FX_BLADE?1.9:p.kind===FX_GRAIN?.85:0;
+    const blend=1-1/(1+drag*dt);
+    const exposure=windDust?windAtHeight(pPos[i*3+1]-ground):1;
+    p.vx+=(weather.wind.x*exposure-p.vx)*blend;p.vz+=(weather.wind.z*exposure-p.vz)*blend;
     p.vy-=p.g*dt;pPos[i*3]+=p.vx*dt;pPos[i*3+1]+=p.vy*dt;pPos[i*3+2]+=p.vz*dt;
+    if(windDust&&pPos[i*3+1]<ground&&p.vy<0)p.life=0;
     collideParticleHull(i,p,true); // the body is solid to spray: bounce/slide off, never through
     if(p.w&&p.vy<0&&landed<6){ // spray falling back onto water: small ripple, volume-neutral
       const x=pPos[i*3],y=pPos[i*3+1],z=pPos[i*3+2],sf=sampleWater(_dropWater,x,z).level;
@@ -392,29 +412,8 @@ function stepParticles(dt){
     if(p.life<=0){pPos[i*3+1]=-50;pAlpha[i]=0;continue;}
     first=Math.min(first,i);last=i;
     updateSprayVelocity(i,p);
-    /* per-kind fade + shape drivers for the shader */
-    const remain=p.life/p.maxLife, age=1-remain;
-    const fadeIn=Math.min(1,age/0.05);
-    if(p.kind===1){ // water: fades over the last third of the arc, stretches as it falls
-      pAlpha[i]=p.alpha0*fadeIn*Math.min(1,remain/0.32);
-      pStretch[i]=p.vy<0?clamp(-p.vy*0.06,0,0.65):clamp(p.vy*0.02,0,0.2);
-    } else if(p.kind===2){ // spark: steady burn-down
-      pAlpha[i]=p.alpha0*fadeIn*remain;
-      pStretch[i]=0;
-    } else if(p.kind===3){ // sheet/filament: stretches with speed, thins out fast
-      pAlpha[i]=p.alpha0*fadeIn*Math.min(1,remain/0.45);
-      pStretch[i]=clamp(Math.hypot(p.vx,p.vy,p.vz)*0.10,0.3,1.5);
-      p.rot+=p.rotV*dt; pRot[i]=p.rot;
-    } else if(p.kind===4){ // mist: grows as it dissipates
-      pAlpha[i]=p.alpha0*fadeIn*Math.pow(remain,1.2);
-      pSize[i]=p.size*(1+age*1.7);
-      p.rot+=p.rotV*dt; pRot[i]=p.rot;
-      pStretch[i]=0;
-    } else { // mud clump: opaque almost to the end, tumbling
-      pAlpha[i]=p.alpha0*fadeIn*Math.min(1,remain/0.14);
-      p.rot+=p.rotV*dt; pRot[i]=p.rot;
-      pStretch[i]=0;
-    }
+    if(p.kind!==1&&p.kind!==2)p.rot+=p.rotV*dt;
+    writeSprayAppearance(i,p);
   }
   pGeo.setDrawRange(first,last<first?0:last-first+1);
   for(const attr of pGeoBuffers)markBufferRange(attr,previousStart,end-1);
@@ -511,6 +510,13 @@ function spawnSmoke(x,y,z,vx,vy,vz,dark){
   p.rot=Math.random()*6.28; p.spin=(Math.random()-0.5)*0.7;
   smkPos[i*3]=x; smkPos[i*3+1]=y; smkPos[i*3+2]=z;
 }
+function writeSmokeAppearance(i,p){
+  const t=clamp(p.life/p.max,0,1);
+  smkSize[i]=p.size+p.grow*p.life;
+  smkAlpha[i]=p.peak*Math.min(1,t/0.15)*Math.pow(1-t,1.25);
+  smkShade[i]=p.shade+(p.shadeEnd-p.shade)*t;
+  smkRot[i]=p.rot;
+}
 function stepSmoke(dt){
   smkGeo.userData.replayClean=false;
   const range=smkGeo.drawRange,previousStart=range.start,end=previousStart+range.count;
@@ -522,14 +528,10 @@ function stepSmoke(dt){
     first=Math.min(first,i);last=i;
     p.life+=dt;
     p.vy+=0.32*dt; // buoyancy: the column keeps rising as it expands
-    const dr=Math.exp(-0.55*dt); p.vx*=dr; p.vz*=dr;
+    const dr=Math.exp(-0.55*dt); p.vx=p.vx*dr+weather.wind.x*(1-dr);p.vz=p.vz*dr+weather.wind.z*(1-dr);
     smkPos[i*3]+=p.vx*dt; smkPos[i*3+1]+=p.vy*dt; smkPos[i*3+2]+=p.vz*dt;
     p.rot+=p.spin*dt;
-    const t=clamp(p.life/p.max,0,1);
-    smkSize[i]=p.size+p.grow*p.life;
-    smkAlpha[i]=p.peak*Math.min(1,t/0.15)*Math.pow(1-t,1.25);
-    smkShade[i]=p.shade+(p.shadeEnd-p.shade)*t;
-    smkRot[i]=p.rot;
+    writeSmokeAppearance(i,p);
   }
   smkGeo.setDrawRange(first,last<first?0:last-first+1);
   for(const attr of smkGeoBuffers)markBufferRange(attr,previousStart,end-1);

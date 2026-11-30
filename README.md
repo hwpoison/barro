@@ -33,7 +33,7 @@ barro/
 └── assets/
     ├── mud-vehicle-physics-demo-BASE-un-solo-archivo.html  # copia de revisión en un solo HTML (ver abajo)
     ├── css/main.css
-    ├── js/                           # 16 módulos (01-assets … 15-time + vehicle-dynamics)
+    ├── js/                           # scripts del juego agrupados por sistema
     ├── vendor/three.min.js           # three.js r186
     ├── wasm/physics-kernel.wasm
     ├── models/                       # 6 GLB: rally, suv, truck, f1, minivan, kerb_straight
@@ -43,6 +43,11 @@ barro/
 
 Los módulos se cargan en orden desde `index.html`; `01-assets.js` carga cada textura, modelo y audio una sola vez como archivo real. Las texturas se cargan vía `fetch` → blob (`texLoad`), nunca con `TextureLoader`/`<img>`.
 
+- `04-scene.js` configura el renderer. Los scripts `04-*-render.js` dibujan terreno, pistas y agua. `03-terrain.js` define las superficies físicas y `04-tyre-marks.js` lleva las huellas.
+- `06-rigid-bodies.js` resuelve contactos e impulsos. `06-damage.js` aplica los daños, `06-bodywork.js` construye la chapa deformada y `06-scenery.js` registra los objetos del mapa.
+- `14-main.js` coordina cada fotograma y llama a `14-camera.js` para encuadrar el vehículo.
+- `15-time.js` graba y restaura la simulación. `15-replay-effects.js` se ocupa de partículas, humo y olas, y `15-time-ui.js` maneja los controles y el reloj.
+
 ## Copia de revisión en un solo HTML
 
 `assets/mud-vehicle-physics-demo-BASE-un-solo-archivo.html` es la versión recortada del juego en un solo archivo, pensada para revisión: los 16 módulos inline, three.js r186 inline, solo los 5 GLB de los vehículos en base64, sin texturas ni audios (render plano mínimo). Cada recorte está marcado con comentarios `VERSIÓN BASE` que explican cómo restaurarlo.
@@ -51,20 +56,37 @@ Los módulos se cargan en orden desde `index.html`; `01-assets.js` carga cada te
 
 Código vivo **v114** (artefacto v115; la única diferencia es la etiqueta del menú que muestra el tamaño de la copia: «3,3 MB»). Incluye la fusión de optimización 10.5.0 (v112), las texturas de Laguna Seca y los pianos 3D (v113) y la ley de anclaje de carteles 110 (v114).
 
+## Circuitos y cámara
+
+La recta, el óvalo y Laguna Seca cargan mallas alrededor de la cámara y adelantan la carga en la dirección de marcha. Las texturas de Laguna Seca se solicitan al llegar al sector. El mapa de la pista señala la salida y el Corkscrew, y Situaciones permite empezar en la recta de meta o en la aproximación al Corkscrew.
+
+En el Fórmula 1, el alerón delantero, el trasero y el piso generan carga sobre ambos ejes según la velocidad, la altura de la carrocería y los daños. La vista de conductor y la de persecución adaptan su campo visual al formato de pantalla.
+
+## Clima
+
+El panel **Clima** permite elegir sol, nubes o lluvia, ajustar la hora solar y configurar el viento en km/h y su procedencia. La trayectoria del sol usa la latitud de Laguna Seca y la declinación aproximada de verano. Con el reloj activo, el sol avanza 24 veces más rápido que en tiempo real. La lluvia se acumula y se seca por material a un ritmo ajustado para las sesiones de juego. El viento modifica el aire que recibe el coche, incluidos el arrastre y la carga aerodinámica del Fórmula 1.
+
 ## Controles
 
 - Conducir: `W`/`A`/`S`/`D` o flechas (en móvil: pedales en pantalla). `Espacio`: freno de mano.
 - Cámara lenta: `T` (0,50× → 0,25× → 1×) o el control del panel.
 - Tiempo: `J` rebobinar, `L` avanzar, `K` pausa/reanudar, `H` ciclo de cámara lenta. Botón de reloj de arena en móvil (órbita de controles alrededor).
 - Cámara: arrastrar para orbitar; botón de cámara para noclip; botón de cámara de conductor.
+- **Mandos del vehículo** (menú `☰`): encendido, luces y freno de estacionamiento donde estén instalados. El SUV tiene balizas y el Fórmula 1 tiene luz de lluvia y limitador de boxes.
 - Menú `☰`: vehículo, neumáticos, tracción, diferenciales, caja de cambios, controles, rendimiento, situaciones, copia de revisión.
-- `R` o botón ↺: restablecer el vehículo. `🔧 Reparar`: repara daños y revive el motor.
+- `R` o botón ↺: reparar y volver a la salida del mapa o superficie seleccionada. La disposición de paneles, las opciones y la salida seleccionada se guardan localmente en el navegador. `🔧 Reparar`: repara daños y revive el motor.
 
 ## Créditos
 
 - Texturas: Poly Haven, CC0 (Brown Mud 02, arena, pasto, asfalto, cemento, tierra, Asphalt Track, Grass Ground y demás).
 - Pianos 3D del circuito: 3DAssets.dev, CC0 (pack «Formula Race Cars and Grand Prix Circuit»).
 - Modelos de vehículos: «Formula Racer» de vinish.dev, CC BY 4.0; minivan de Neill Bogie, CC BY 4.0.
-- Sonidos: Freesound, CC0, salvo la grabación del motor F1 de rfhache, CC BY 4.0.
+- Motores (Freesound, CC0, fragmentos editados)
+  - Miniván: [Ford Transit al ralentí, joeffl](https://freesound.org/people/joeffl/sounds/842194/) y [Ford Transit en marcha, Mullumbimby](https://freesound.org/people/Mullumbimby/sounds/622829/).
+  - SUV: Honda CR-V, AndrewAlexander ([ralentí](https://freesound.org/people/AndrewAlexander/sounds/369054/), [aceleración](https://freesound.org/people/AndrewAlexander/sounds/369048/)).
+  - Camioneta: [Ford F350 diésel, DAVESTALKER](https://freesound.org/people/DAVESTALKER/sounds/443319/).
+  - Buggy: [Car Go Fast!, Beetlemuse](https://freesound.org/people/Beetlemuse/sounds/678961/), adaptado al vehículo ficticio.
+  - Fórmula 1: Ears68 ([Red Bull Renault V8](https://freesound.org/people/Ears68/sounds/181187/), [Gran Premio de Australia 2012](https://freesound.org/people/Ears68/sounds/150337/)).
+- Impactos (Freesound, CC0, fragmentos editados): colisión Peugeot 406/Ford Ka de PauliusI ([exterior](https://freesound.org/people/PauliusI/sounds/346299/), [interior](https://freesound.org/people/PauliusI/sounds/346300/)), [puerta de coche de Sadiquecat](https://freesound.org/people/Sadiquecat/sounds/832395/), [chatarra cayendo de SamsterBirdies](https://freesound.org/people/SamsterBirdies/sounds/587443/) e [impacto de madera de Anthousai](https://freesound.org/people/Anthousai/sounds/406271/).
 - Contorno de Laguna Seca: Will Pittenger, CC BY-SA 3.0.
 - Foto del vano motor: Wikimedia Commons, CC0. Foto de los bajos del vehículo: Agravain, CC BY-SA 3.0.

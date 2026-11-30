@@ -4,8 +4,14 @@
 const car={
   pos:V3(0,1.2,44), vel:V3(), angVel:V3(), quat:new THREE.Quaternion(),
   oilLitres:sumpSpec()?.capacity??0,oilLeak:0,oilPending:0,
-  rpm:900, gear:1, wheels:[], engineDead:false // daño severo → sin motor hasta reparar (06-damage: checkEngineDeath)
+  rpm:900, gear:1, wheels:[], ignition:true, beam:0, hazards:false, rainLamp:false, parkingBrake:false, pitLimiter:false, braking:false, engineDead:false // daño severo → sin motor hasta reparar (06-damage: checkEngineDeath)
 };
+function enginePowered(){return car.ignition&&!car.engineDead&&!car.drowned;}
+function hasParkingBrake(){return spec.brakes?.handbrake!==0;}
+function resetVehicleEquipment(){
+  car.ignition=true;car.beam=0;
+  car.hazards=car.rainLamp=car.parkingBrake=car.pitLimiter=car.braking=false;
+}
 function resetWheels(){
   car.wheels=[];
   const hx=spec.track/2, hz=spec.wheelbase/2;
@@ -15,17 +21,23 @@ function resetWheels(){
       compression:0,prevComp:0,load:0,omega:0,slip:0,slipAngle:0,sink:0,rut:0,
       terrain:TERRAINS.dirt,waterDepth:0,contact:false,steer:0,spinVis:0,
       health:100,damper:100,airT:0,landVy:undefined}); // health: wheel integrity %; damper: shock-absorber health % (landing damage, 11-physics)
+    resetTyreHeat(car.wheels[i]);
   }
 }
 resetWheels();
-function resetCar(){
-  car.pos.set(0,baseHeight(0,44)+1.1,44);car.vel.set(0,0,0);car.angVel.set(0,0,0);
-  car.quat.identity();car.rpm=900;car.gear=1;
+const resetUp=V3(0,1,0);
+function resetCar(x=0,z=44,yaw=0,height=1.1){
+  car.pos.set(x,groundHeight(x,z)+height,z);car.vel.set(0,0,0);car.angVel.set(0,0,0);
+  car.quat.setFromAxisAngle(resetUp,yaw);
+  car.drowned=false;car.flood=0;car.braking=false;reverse=false;
+  car.rpm=car.ignition?engineIdleRpm():0;car.gear=1;car.shiftT=0;
+  car._speedFwd=car._torquePerWheel=0;
+  car.engineLoad=car.engineCut=car.engineOverrun=car.gearboxRPM=0;
   if(typeof manualGear!=='undefined'){manualGear=1;autoLever='D';}
-  car.wheels.forEach(w=>{w.omega=0;w.compression=0;w.contact=false;w.load=0;w.loadF=undefined;w.sinkS=undefined;w.steer=0;});
-  car.pinned=false; car.pinT=0; car.shiftT=0; input.steer=0; stuckTimer=0; car.asleep=false; car.restT=0;
+  resetWheels();
+  car.pinned=false; car.pinT=0; input.steer=0; stuckTimer=0; car.asleep=false; car.restT=0;
   if(typeof repairVehicle==='function'&&typeof cones!=='undefined'){repairVehicle();resetCones();}
-  car.wheels.forEach(w=>{w.dig=0;w.lastX=undefined;w.skidX=undefined;w.mud=0;w.aLag=undefined;});
+  warm.clear();
 }
 /* Hot vehicle swap (13-ui, selector de vehículo): the incoming vehicle
    starts PRISTINE, but the world does NOT reset — only the state that
@@ -37,6 +49,7 @@ function resetCar(){
    first (rebuildVehicleMeshFor, 13-ui), which also re-runs
    resetWheels() for the new spec's geometry. */
 function swapVehicleState(){
+  resetVehicleEquipment();
   for(const k in hp)hp[k]=100;
   dents.length=0; dentVersion++;
   car.engineDead=false; car.drowned=false; car.flood=0;
@@ -47,7 +60,8 @@ function swapVehicleState(){
   for(const k in partsLost)partsLost[k]=false;
   pendingParts.length=0;
   clearScratches();
-  car.rpm=900; car.gear=1; manualGear=1; autoLever='D'; car.shiftT=0;
+  car.rpm=engineIdleRpm();car.gear=1;manualGear=1;autoLever='D';car.shiftT=0;
+  car.engineLoad=car.engineCut=car.engineOverrun=car.gearboxRPM=0;
   stuckTimer=0;
 }
 const input={throttle:0,brake:0,steer:0,handbrake:false};
@@ -61,7 +75,12 @@ const input={throttle:0,brake:0,steer:0,handbrake:false};
    responsive while the world crawls. */
 const slowMo={active:false,scale:0.25};
 function timeScale(){ return slowMo.active?slowMo.scale:1; }
-const opts={awd:true,lock:false,low:false,tc:false,diff:'std',assist:VD.CONFIG.steer.assist}; // assist = counter-steer strength 0..1
+const opts={awd:true,lock:false,low:false,tc:false,abs:false,raceTC:true,raceABS:true,diff:'std',assist:VD.CONFIG.steer.assist};
+function awdEnabled(){return !spec.drive&&opts.awd;}
+function lowRangeEnabled(){return spec.gearbox?.lowRange!==false&&opts.low;}
+function tractionControl(){return spec.roadAssist?opts.raceTC:opts.tc;}
+function brakeAssist(){return spec.roadAssist?opts.raceABS:opts.abs;}
+function diffLocked(){return opts.lock&&!spec.roadAssist;}
 const GEARS=[0,3.6,2.3,1.6,1.15,0.9]; // idx0 unused, 1..5 forward ratios (reverse ratio 3.2)
 let reverse=false;
 /* Transmission mode + gear lever state.

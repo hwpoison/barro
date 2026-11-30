@@ -70,11 +70,15 @@ async function embedBytes(path){
    texStats, que el panel de Rendimiento muestra como
    «tex ok/total», y los fallos van a la consola. */
 const texStats={ok:0,fail:0,total:0};
-function texLoad(path,onOk){
+function texLoad(path,onOk,scheduleUpload){
   texStats.total++;
   const tex=new THREE.Texture();
   let settled=false;
-  const done=function(img){ tex.image=img; tex.needsUpdate=true; texStats.ok++; if(onOk)onOk(tex); };
+  const done=function(img){
+    const publish=()=>{tex.image=img;tex.needsUpdate=true;texStats.ok++;if(onOk)onOk(tex);};
+    if(scheduleUpload)scheduleUpload(publish);
+    else publish();
+  };
   const direct=function(){
     const img=new Image();
     img.onload=function(){ if(settled)return; settled=true; done(img); };

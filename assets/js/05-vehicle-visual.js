@@ -737,6 +737,8 @@ function advanceWaterClock(dt){
   while(waterClock+1e-10>=1/60){waterClock=Math.max(0,waterClock-1/60);stepWater(1/60);}
 }
 function stepWater(dt){
+  advanceWeather(dt);
+  emitWindDust(dt);
   stepParticles(dt); // Las gotas que vuelven al agua también usan el reloj físico.
   if(!car.asleep){
     for(const w of car.wheels)if(!w.lost)disturb(w.waterProbe,dt);
@@ -746,13 +748,17 @@ function stepWater(dt){
   stepSlump(dt);
   stepFlood(dt);
   for(const pd of PONDS)pd.step(dt);
-  hullBox(); const hull=hullBlocks(car);
   _waterT+=dt;
   if(_waterT>0.1){_waterT=0;
+    let hull;
+    const currentHull=()=>{
+      if(hull===undefined){hullBox();hull=hullBlocks(car);}
+      return hull;
+    };
     for(const b of waterBodies){
-      if(b.pond&&b.seenPond!==b.pond.version){b.seenPond=b.pond.version;b.refresh(b.pond.p.x,b.pond.p.z,b.pond.rad,hull);b.active=Math.max(b.active,1);}
+      if(b.pond&&b.seenPond!==b.pond.version){b.seenPond=b.pond.version;b.refresh(b.pond.p.x,b.pond.p.z,b.pond.rad,currentHull());b.active=Math.max(b.active,1);}
       else if(Math.abs(car.pos.z-(b.z0+(b.nz-1)*b.dz/2))<(b.nz*b.dz)/2+4&&car.pos.x>b.x0-4&&car.pos.x<b.x0+b.nx*b.dx+4){
-        b.refresh(car.pos.x,car.pos.z,8,hull); if(!car.asleep)b.active=Math.max(b.active,0.5);}
+        b.refresh(car.pos.x,car.pos.z,8,currentHull()); if(!car.asleep)b.active=Math.max(b.active,0.5);}
     }
   }
   for(const b of waterBodies)b.step(dt);

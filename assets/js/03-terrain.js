@@ -160,7 +160,7 @@ function cementFactorAt(x,z){ return 1-sstep(TRACK.halfW,TRACK.halfW+2.2,trackDi
    none to record; car and body state record as usual. Beyond the
    slab the world border clamps at x=848 and |z|=57 (11-physics),
    over gravel shoulders (zone 'gravel', z 55..63) that the slab
-   mesh (04-scene) draws following baseHeight. */
+   mesh (04-track-render) draws following baseHeight. */
 const APRON={x0:90,x1:2150,halfW:55,blend:14,edge:8};
 // Distancia firmada al eje de una pista con dos rectas y dos semicírculos.
 const OVAL={left:3220,right:3700,radius:140,half:9,shoulder:7,angle:6*Math.PI/180,minX:3040,maxX:3880,maxZ:180};
@@ -577,7 +577,7 @@ function soilBody(dt,supports){
     if(acc[z]<0.04)continue;
     const depth=acc[z]; acc[z]=0;
     yieldPanel(z,g.p,g.d,depth);
-    if(simTime-lastHit>0.18){ lastHit=simTime; playImpactSound(g.v); if(g.mat)addScratch(_wp.copy(g.p).applyQuaternion(car.quat).add(car.pos),car.vel,g.v,g.mat); }
+    if(simTime-lastHit>0.18){ lastHit=simTime; playImpactSound(g.v,g.F*depth); if(g.mat)addScratch(_wp.copy(g.p).applyQuaternion(car.quat).add(car.pos),car.vel,g.v,g.mat); }
     mechanicalHit(g.p,g.v);
   }
 }
@@ -667,7 +667,11 @@ function zoneAt(x,z){
   if(x>10&&x<42&&z>-46&&z<-26) return 'dirt';
   return 'grass';
 }
+function isFlatApron(x,z,margin=0){
+  return x>=APRON.x0+margin&&x<=APRON.x1-margin&&Math.abs(z)<=APRON.halfW-APRON.edge-margin;
+}
 function baseHeight(x,z){
+  if(isFlatApron(x,z))return 0;
   if(x>=LAG.minX-8)return lagHill(x,z)+lagCurb(lagDistance(x,z));
   if(x>=OVAL.minX-5)return ovalHeight(x,z);
   let h=0;
@@ -775,15 +779,8 @@ function workSoil(x,z,dChurn,dPack){
     if(Math.floor(churn[c]*10)!==Math.floor(before*10))dirtyCells.add(c);
   }
 }
-/* -------- Marcas superficiales por abrasión --------
-   A companion layer on the SAME grid as the ruts — not a parallel
-   system: `skid` holds 0..1 of darkening per cell, stampSkid() writes
-   it with an oriented tyre footprint, cells go into
-   the same dirtyCells set, and refreshDeformedVertices() (04-scene)
-   folds it into the vertex colours: grass reads flattened and torn
-   (dark, brownish, soil showing through), dirt reads as a dark skid
-   line. Purely visual — it never touches deform[] or the physics —
-   and it persists exactly like the ruts until «Limpiar surcos». */
+/* Halo de césped arrancado, en la misma rejilla que el surco. La
+   banda de rodadura de alta resolución se dibuja en 04-tyre-marks. */
 const skid=new Float32Array(GRID_N*GRID_N);
 function stampSkid(x,z,amount,hx,hz,width){
   const halfW=Math.max(0.15,width*0.55), halfL=0.30, edge=0.14, reach=halfL+edge+0.1;
@@ -1057,17 +1054,20 @@ function groundNormal(x,z){
 function soilMaterialAt(x,z){
   const zone=zoneAt(x,z);
   const t=Object.assign({},TERRAINS[zone]); t.zone=zone;
-  // Wet-mud softening halo around any water (moisture wicks into mud/dirt/sand)
-  if(!t.wicking)return t;
-  const dw=distToWater(x,z,6);
-  const moist=1-sstep(0.5,6.0,dw);
-  if(moist>0&&!onJumpRamp(x,z)){
-    t.mu=lerp(t.mu,t.mu*0.66,moist);
-    t.bearing=lerp(t.bearing,t.bearing*0.55,moist);
-    t.crr=lerp(t.crr,t.crr*1.35,moist);
-    t.deform=lerp(t.deform,Math.max(t.deform,0.5),moist*0.7);
-    t.moist=moist;
-    if((zone==='mud'||zone==='mudShallow'||zone==='mudDeep')&&moist>0.45){t.spray=TERRAINS.wetmud.spray;t.name='BARRO HÚMEDO';t.sub='μ '+t.mu.toFixed(2)+' · saturado de agua, muy resbaloso';}
+  const wet=weatherWet(zone);
+  // La humedad meteorológica y la de una ribera ocupan el mismo suelo.
+  const bank=t.wicking&&!onJumpRamp(x,z)?1-sstep(0.5,6,distToWater(x,z,6)):0;
+  const moist=bank+(1-bank)*wet;
+  if(moist<=0||!t.wicking&&zone!=='gravel'&&zone!=='wetmud')return t;
+  const rainSoftness=t.wicking?(zone==='sand'?.29:.65):.16;
+  const saturation=bank+(1-bank)*wet*rainSoftness;
+  t.mu*=1-.34*saturation;
+  t.bearing*=1-.45*saturation;
+  t.crr*=1+.35*saturation;
+  if(t.wicking)t.deform=lerp(t.deform,Math.max(t.deform,.5),saturation*.7);
+  t.moist=moist;
+  if((zone==='mud'||zone==='mudShallow'||zone==='mudDeep')&&moist>.45){
+    t.spray=TERRAINS.wetmud.spray;t.name='BARRO HÚMEDO';t.sub='μ '+t.mu.toFixed(2)+' · saturado de agua, muy resbaloso';
   }
   return t;
 }

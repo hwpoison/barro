@@ -1,22 +1,8 @@
 /* ======== 14 · MAIN — sincronización de mallas, cámara, HUD y bucle principal ======== */
 'use strict';
 /* ---------------- MESH SYNC + CAMERA + HUD ---------------- */
-const camPos=V3(0,4,54), _look=V3();
+const mapForward=V3();
 const MUD_TINT=new THREE.Color(0x5a3d22);
-// Ajustar el centro del mapa a su cuadrícula en el plano de la luz impide
-// que el patrón de sombra resbale sobre la chapa al moverse unos milímetros.
-const lightOffset=V3(50,70,30),lightDir=lightOffset.clone().normalize();
-const shadowU=V3().crossVectors(V3(0,1,0),lightDir).normalize();
-const shadowV=V3().crossVectors(lightDir,shadowU);
-function followSun(center){
-  const s=sun.shadow,c=s.camera;
-  const sx=(c.right-c.left)/s.mapSize.x,sy=(c.top-c.bottom)/s.mapSize.y;
-  const u=center.dot(shadowU),v=center.dot(shadowV);
-  sun.target.position.copy(center)
-    .addScaledVector(shadowU,Math.round(u/sx)*sx-u)
-    .addScaledVector(shadowV,Math.round(v/sy)*sy-v);
-  sun.position.copy(sun.target.position).add(lightOffset);
-}
 function syncMesh(){
   vehMesh.grp.position.copy(view.pos); vehMesh.grp.quaternion.copy(view.quat);
   car.wheels.forEach((w,i)=>{
@@ -45,15 +31,17 @@ function syncMesh(){
       o.material.color.copy(o.userData.base).lerp(MUD_TINT,mud);
     });
   });
-  followSun(view.pos);
+  updateVehicleLamps(view);
+
 }
 let hudTimer=0;
 function updateHUD(dt){
   hudTimer-=dt; if(hudTimer>0)return; hudTimer=0.12;
+  updateCockpitDash();
   const kmh=Math.abs((car._speedFwd||0)*3.6);
   $('speed').innerHTML=kmh.toFixed(0)+' <small>km/h</small>';
   $('rpmFill').style.width=clamp(car.rpm/spec.redline*100,0,100)+'%';
-  $('rpmTxt').textContent=Math.round(car.rpm)+' rpm'+(opts.low?' · REDUCTORA':'');
+  $('rpmTxt').textContent=Math.round(car.rpm)+' rpm'+(lowRangeEnabled()?' · REDUCTORA':'');
   document.querySelector('#gearLine b').textContent=reverse?'R':(car.gear===0?'N':String(car.gear));
   syncShifter();
   const ct=car._centerTerrain||TERRAINS.dirt;
@@ -86,12 +74,12 @@ function updateHUD(dt){
   { const te=$('tEngine');
     if(te){ if(car.engineDead){ te.textContent='MUERTO — sin potencia, reparar'; te.style.color='#ff7a5c'; }
       else if(car.drowned){ te.textContent='AHOGADO'; te.style.color='#5ec8e6'; }
+      else if(!car.ignition){ te.textContent='APAGADO';te.style.color=''; }
       else { te.textContent='OK · integridad '+(typeof damageGlobalHp==='function'?Math.round(damageGlobalHp()):100)+'%'; te.style.color=''; } } }
   const fl=car.wheels[0].load+car.wheels[1].load, rl=car.wheels[2].load+car.wheels[3].load, tot=Math.max(1,fl+rl);
   $('tTransfer').textContent='del. '+(fl/tot*100).toFixed(0)+'% / tras. '+(rl/tot*100).toFixed(0)+'%';
 }
 /* ---------------- MAIN LOOP ---------------- */
-resetCar();
 let lastT=performance.now();
 const PHYS_DT=1/240; let physAcc=0;
 /* What gets drawn: a blend of the previous and current physics states */
@@ -114,7 +102,7 @@ function displayBodies(){
   if(timeCtl.mode!=='live'||viewAlpha>=1||Math.abs(simTime-bodyPoseTime-PHYS_DT)>1e-7)return;
   for(const o of BODIES){
     const p=bodyPoses.get(o),m=o.mesh;
-    if(!p||p.pos.distanceToSquared(m.position)>1||p.pos.equals(m.position)&&p.q.equals(m.quaternion))continue;
+    if(m.parent!==scene||!p||p.pos.distanceToSquared(m.position)>1||p.pos.equals(m.position)&&p.q.equals(m.quaternion))continue;
     p.actual.copy(m.position);p.rotation.copy(m.quaternion);renderedBodies.push(o);
     m.position.lerpVectors(p.pos,p.actual,viewAlpha);m.quaternion.copy(p.q).slerp(p.rotation,viewAlpha);
   }
@@ -249,6 +237,7 @@ function drawFrame(start){
   // la pose interpolada de ESTE cuadro, la misma que dibuja la malla,
   // para que la sombra siga al vehículo sin escalones. Bajo omite el pase.
   updateWorldChunks(camera.position.x,camera.position.z);
+  updateSceneryResidency(camera.position.x,camera.position.z,scene.fog.far);
   updateTerrainDistance();
   const renderStart=performance.now();
   const timed=beginGpuSample(renderStart);
@@ -282,17 +271,49 @@ function updateDriverMap(now){
       pixels.data[n+2]=color&255;pixels.data[n+3]=255;
     }
     g.putImageData(pixels,0,0);
+    if(lag||oval)drawCircuitMap(g,cx,scale,lag);
   }
   const g=driverMap.getContext('2d');g.drawImage(mapBase,0,0);
-  _look.set(0,0,-1).applyQuaternion(view.quat);
-  g.save();g.translate(110+(x-cx)/scale,100+z/scale);g.rotate(Math.atan2(_look.x,-_look.z));
+  mapForward.set(0,0,-1).applyQuaternion(view.quat);
+  g.save();g.translate(110+(x-cx)/scale,100+z/scale);g.rotate(Math.atan2(mapForward.x,-mapForward.z));
   g.beginPath();g.moveTo(0,-9);g.lineTo(6,7);g.lineTo(0,4);g.lineTo(-6,7);g.closePath();
   g.fillStyle='#ffcf64';g.strokeStyle='#181912';g.lineWidth=2;g.fill();g.stroke();g.restore();
 }
+function drawCircuitMap(g,cx,scale,lag){
+  const toX=x=>110+(x-cx)/scale,toY=z=>100+z/scale;
+  const positions=lag?lagLine:[],
+    title=lag?'LAGUNA SECA':'ÓVALO';
+  if(!lag){
+    for(let k=0;k<=48;k++){
+      const a=k/48*Math.PI;
+      positions.push({x:OVAL.right+OVAL.radius*Math.sin(a),z:OVAL.radius*Math.cos(a)});
+    }
+    for(let k=0;k<=48;k++){
+      const a=k/48*Math.PI;
+      positions.push({x:OVAL.left-OVAL.radius*Math.sin(a),z:-OVAL.radius*Math.cos(a)});
+    }
+  }
+  g.save();g.lineJoin='round';g.lineCap='round';g.beginPath();
+  positions.forEach((p,i)=>{if(i===0)g.moveTo(toX(p.x),toY(p.z));else g.lineTo(toX(p.x),toY(p.z));});
+  g.closePath();g.lineWidth=7;g.strokeStyle='#292a2f';g.stroke();
+  g.lineWidth=3;g.strokeStyle='#e6dcc0';g.stroke();
+  const start=lag?lagLine[0]:{x:cx,z:OVAL.radius};
+  g.fillStyle='#ffcf64';g.fillRect(toX(start.x)-3,toY(start.z)-3,6,6);
+  g.font='bold 12px sans-serif';
+  g.fillText(title,8,17);
+  if(lag){
+    const cork=lagLine[488],x=toX(cork.x),y=toY(cork.z);
+    g.fillRect(x-2,y-2,4,4);
+    g.font='bold 10px sans-serif';g.strokeStyle='#292a2f';g.lineWidth=3;
+    g.strokeText('Corkscrew',x-24,y-7);g.fillText('Corkscrew',x-24,y-7);
+  }
+  g.restore();
+}
+let loopErrorMessage=null;
 function animate(){
   requestAnimationFrame(animate);
   try{
-    /* Terrain safety net (04-scene): once the terrain program has
+    /* Terrain safety net (04-terrain-render): once the terrain program has
        had its first renders, verify it actually compiled on this
        GPU; if not, the blocks swap to the flat fallback material
        instead of leaving the world without ground. */
@@ -339,14 +360,26 @@ function animate(){
       // Medimos el lote completo para distinguir carga de física y tiempo total
       // en el teléfono sin hacer lecturas de reloj en cada subpaso.
       const physicsStart=performance.now();
+      const behind=physAcc>=6*PHYS_DT;
+      let steps=0, capped=false, detailCost=0;
       while(physAcc>=PHYS_DT){
         // La interpolación usa las poses justo anteriores al último paso de este dibujo.
         if(physAcc-PHYS_DT<PHYS_DT){savePrev();saveBodyPoses();}
         physicsStep(PHYS_DT);stepDebris(PHYS_DT);advanceWaterClock(PHYS_DT);physAcc-=PHYS_DT;
         // Conservar el instante físico del impacto incluso entre dos dibujos lentos.
-        if(simTime-lastContactDetail<.14)dvrCapture();}
-      _perf.physicsMs+=performance.now()-physicsStart;
-      updateView(physAcc/PHYS_DT);
+        if(slowMo.active&&simTime-lastContactDetail<.14){
+          const started=performance.now();dvrCapture();detailCost+=performance.now()-started;
+        }
+        // Limitar recuperación de tiempo tras un bloqueo sin cambiar el paso de la simulación.
+        if(++steps>=(behind?1:4)&&physAcc>=PHYS_DT&&performance.now()-physicsStart>(compactRender?8:12)){
+          physAcc=Math.min(physAcc,6*PHYS_DT);
+          capped=true;break;
+        }
+      }
+      _perf.physicsMs+=performance.now()-physicsStart-detailCost;
+      _perf.recMs+=detailCost;
+      if(capped){savePrev();bodyPoseTime=-Infinity;}
+      updateView(Math.min(1,physAcc/PHYS_DT));
       stepSmoke(simDt);
       refreshDeformedVertices();
       const recStart=performance.now();
@@ -363,90 +396,27 @@ function animate(){
     if(tmMode==='live')stepBodies(simDt);
     updateBodyMud(); updateChassis();syncFrameUnderbody();
     syncMesh(); updateHUD(rawDt);
+    updatePartsPanel(rawDt);
+    updateVehicleEquipmentPanel();
     updateDriverMap(nowT);
-    // camera
-    /* NOCLIP (12-input): la cámara vuela libre, desacoplada del
-       vehículo y de la simulación — se actualiza con rawDt en
-       cada frame, así que funciona también con el tiempo pausado
-       o en el pasado. Al desactivarlo, las ramas de abajo vuelven
-       a mandar y la cámara queda en la de persecución. */
-    if(typeof noclip!=='undefined'&&noclip.on){
-      updateNoclip(rawDt);
-      drawFrame(nowT);
-      return;
-    }
-    if(orbit.on){
-      const cx=view.pos.x+Math.sin(orbit.yaw)*Math.cos(orbit.pitch)*orbit.dist;
-      const cz=view.pos.z+Math.cos(orbit.yaw)*Math.cos(orbit.pitch)*orbit.dist;
-      const cy=view.pos.y+Math.sin(orbit.pitch)*orbit.dist+0.4;
-      /* Regreso lento a la cámara de persecución: SOLO cuando el
-         jugador ya soltó la cámara libre (ningún puntero sobre el
-         escenario y pasó el plazo de gracia de 1,2 s desde el último
-         uso — arrastre, pellizco o rueda, ver 12-input) Y el coche
-         va andando (>1 m/s). El progreso (orbit.returnT) avanza en
-         ~3,5 s de marcha continua y la posición se mezcla hacia el
-         objetivo EXACTO de la cámara de persecución con un
-         smoothstep (arranque y llegada suaves); al completarse,
-         setOrbit(false) entrega el control a esa rama y, como la
-         cámara ya está en su objetivo, no hay salto. Si el coche se
-         detiene, el progreso se congela donde está (ni avanza ni
-         retrocede); si el jugador vuelve a tocar la cámara, 12-input
-         pone returnT a 0 y el regreso se cancela. Mientras la usa,
-         la cámara no se mueve sola. */
-      const inUse=_pointers.size>0||(performance.now()-(orbit.lastUse||0))<1200;
-      const moving=Math.abs(car._speedFwd||0)>1||car.vel.length()>1.5;
-      /* PAUSA = la cámara NO se reacomoda: el regreso solo avanza
-         con el tiempo EN VIVO (tmMode 'live'). Pausado o en el
-         pasado, returnT queda congelado donde está y la cámara
-         libre se queda donde el jugador la dejó — aunque el
-         fotograma grabado tenga velocidad, porque _speedFwd viene
-         de la grabación, no de un manejo real. */
-      if(!inUse&&moving&&tmMode==='live')orbit.returnT=Math.min(1,(orbit.returnT||0)+rawDt/3.5);
-      if(orbit.returnT>=1){
-        setOrbit(false); // cae a la rama de persecución en este mismo frame, sin renderizar la órbita
-      } else {
-        let tx=cx,ty=cy,tz=cz,lookY=view.pos.y+0.8;
-        const rt=orbit.returnT||0;
-        if(rt>0){
-          const b=rt*rt*(3-2*rt); // smoothstep
-          const aF2=camera.aspect<1?1.55:1;
-          const back2=(camMode===0?9.5:camMode===1?17:0.5)*aF2, hgt2=(camMode===0?3.4:camMode===1?7:26)*(camera.aspect<1?1.25:1);
-          _tmp.set(0,0,1).applyQuaternion(view.quat); // behind the car (forward is -Z)
-          let hx=view.pos.x+_tmp.x*back2, hy=view.pos.y+hgt2, hz=view.pos.z+_tmp.z*back2;
-          if(camMode===2){ hx=view.pos.x; hy=view.pos.y+26; hz=view.pos.z+0.5; }
-          tx=cx+(hx-cx)*b; ty=cy+(hy-cy)*b; tz=cz+(hz-cz)*b; lookY=view.pos.y+0.8+0.2*b;
-        }
-        camPos.lerp(_look.set(tx,ty,tz),1-Math.pow(0.0001,rawDt));
-        camera.position.copy(camPos);
-        camera.lookAt(view.pos.x,lookY,view.pos.z);
-        drawFrame(nowT);
-        return;
-      }
-    }
-    if(camMode===3){
-      // Coordenadas de los ojos en metros respecto al origen físico del vehículo.
-      // Copiar la pose interpolada mantiene el peralte y funciona en el rebobinado.
-      if(spec.driverEye)_look.fromArray(spec.driverEye);
-      else _look.set(0,spec.bodyH*.85,-spec.wheelbase*.1);
-      camera.position.copy(_look.applyQuaternion(view.quat)).add(view.pos);
-      camera.quaternion.copy(view.quat);camera.rotateX(-.035);
-      camPos.copy(camera.position);drawFrame(nowT);return;
-    }
-    const aF=camera.aspect<1?1.55:1;
-    const back=(camMode===0?9.5:camMode===1?17:0.5)*aF, hgt=(camMode===0?3.4:camMode===1?7:26)*(camera.aspect<1?1.25:1);
-    _tmp.set(0,0,1).applyQuaternion(view.quat); // behind the car (forward is -Z)
-    _look.copy(view.pos).addScaledVector(_tmp,back); _look.y=view.pos.y+hgt;
-    if(camMode===2){_look.set(view.pos.x,view.pos.y+26,view.pos.z+0.5);}
-    camPos.lerp(_look,1-Math.pow(0.0018,rawDt));
-    camera.position.copy(camPos);
-    camera.lookAt(view.pos.x,view.pos.y+1,view.pos.z);
+    updateGameCamera(rawDt,tmMode);
+    updateWeatherVisuals(view.pos);updateWeatherPanel();
+    if(simTime-lastContactDetail>.18)scheduleBodyworkPreparation(nowT);
     drawFrame(nowT);
+    if(loopErrorMessage!==null){
+      const box=$('errBox');
+      box.style.display='none';box.textContent='';
+      loopErrorMessage=null;
+    }
   }catch(err){
-    const b=document.getElementById('errBox');b.style.display='block';b.textContent='Error en el bucle: '+err.message;
+    if(loopErrorMessage!==err.message)console.error('Error en el bucle:',err);
+    loopErrorMessage=err.message;
+    const box=$('errBox');
+    box.style.display='block';box.textContent='Error en el bucle: '+err.message;
   }
 }
+restoreGamePreferences();
 animate();
 /* Boot loading bar (index.html): every module has loaded and
    the first frame has run — the game is ready to play. */
 if(window.__bootDone)window.__bootDone();
-addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();setSceneResolution(GFX_PRESETS[gfxPreset],true);});

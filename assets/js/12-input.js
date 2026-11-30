@@ -4,13 +4,8 @@ const keys={};
 let camMode=0; const CAMNAMES=['persecución','lejana','cenital'];
 /* Free-orbit camera: drag on the 3D canvas only (UI/pedals are separate
    elements, so orbiting never fights the driving controls). */
-/* orbit.lastUse / orbit.returnT: regreso lento a la cámara de
-   persecución (14-main). lastUse = último instante en que el
-   jugador estuvo usando la cámara libre (arrastre, pellizco, rueda
-   o la tecla/botón que la activa); returnT = progreso 0..1 del
-   regreso. Mientras el jugador la usa, returnT queda en 0 y la
-   cámara no se mueve sola. */
-const orbit={on:false,yaw:0.6,pitch:0.42,dist:11,lastUse:0,returnT:0};
+const orbit={on:false,yaw:null,pitch:0.42,dist:11};
+let orbitAdjusted=false;
 /* ---- Cámara NOCLIP (vuelo libre) ----------------------------------
    El botón 🎥 de la esquina superior (#tNoclip, junto a ⛶) desata
    la cámara del vehículo: vuela libre por el mapa para explorarlo
@@ -67,7 +62,6 @@ function setNoclip(on){
     camera.getWorldDirection(_ncDir);
     noclip.yaw=Math.atan2(-_ncDir.x,-_ncDir.z);
     noclip.pitch=Math.asin(clamp(_ncDir.y,-1,1));
-    setOrbit(false); // la órbita y el noclip no conviven
   } else {
     /* Al salir: ningún dedo fantasma queda «apretando» subir/bajar ni
        el joystick queda desplazado, y ningún puntero queda dueño
@@ -79,6 +73,7 @@ function setNoclip(on){
     _ncLookId=null;
   }
   if(typeof syncNoclipUI==='function')syncNoclipUI();
+  updateCamBtn();
 }
 function updateNoclip(rawDt){
   if(!noclip.on)return;
@@ -129,18 +124,22 @@ function updateNoclip(rawDt){
   _ncLook.copy(noclip.pos).add(_ncDir);
   camera.lookAt(_ncLook);
 }
-function setOrbit(on){
+function setOrbit(on,persist=true){
   if(on&&noclip.on)setNoclip(false); // activar la órbita apaga el noclip
+  const changed=orbit.on!==on;
   orbit.on=on;
-  orbit.returnT=0;
-  if(on){ // start from behind the car so the switch doesn't jump
+  if(on&&orbit.yaw===null){
     _tmp.set(0,0,1).applyQuaternion(car.quat);
-    orbit.yaw=Math.atan2(_tmp.x,_tmp.z); orbit.pitch=0.42; orbit.dist=11;
-    camMode=0;
-    orbit.lastUse=performance.now();
+    orbit.yaw=Math.atan2(_tmp.x,_tmp.z);
   }
-  const b=document.getElementById('btnOrbit');
-  if(b){const lb=b.querySelector('.lbl'); if(lb)lb.textContent=on?'Cámara libre: ACTIVA — tocá para volver a seguimiento':'Cámara libre: orbitá arrastrando (O)';}
+  if(persist&&changed)storeOrbitPreference();
+  const b=$('btnOrbit');
+  if(b){
+    b.setAttribute('aria-pressed',String(on));
+    const label=b.querySelector('.lbl');
+    if(label)label.textContent=on?'Cámara libre fija · Volver a la vista anterior (O)':'Cámara libre: orbitá arrastrando (O)';
+  }
+  updateCamBtn();
 }
 const _pointers=new Map(); let _pinchD=0;
 const _cv=renderer.domElement;
@@ -162,15 +161,12 @@ const _cv=renderer.domElement;
    spin it had. A press that misses the car changes nothing: the
    orbit behaviour below runs exactly as before. */
 const carGrab={active:false,pointerId:-1,local:V3(),target:V3()};
-/* ---- Rock grab with the mouse — same idea, on the stones ----
-   A press that misses the car but lands ON a rock grabs THAT rock
-   by the clicked point (stored in mesh-local space): stepRocks
-   (06-damage) pulls the point toward rockGrab.target with a
-   weight-capped spring, so a small stone lifts and swings easily
-   while a giant one barely creeps — its real mass decides. On
-   release the rock keeps its velocity and spin. A press that hits
-   neither car nor rock falls through to the orbit behaviour. */
-const rockGrab={active:false,pointerId:-1,rock:null,local:V3(),target:V3()};
+// Agarre por punto local. Un cartel anclado exige un arrastre intencional.
+const bodyGrab={body:null,pointerId:-1,engaged:false,startX:0,startY:0,local:V3(),target:V3()};
+function releaseBodyGrab(){
+  bodyGrab.body=null;bodyGrab.pointerId=-1;bodyGrab.engaged=false;
+  _cv.style.cursor='';
+}
 const _ray=new THREE.Raycaster(), _ndc=new THREE.Vector2(), _dragP=V3();
 const _grabPlane=new THREE.Plane(), _grabN=V3(), _grabQ=new THREE.Quaternion();
 function _setRay(e){
@@ -194,42 +190,41 @@ function _clampTarget(t){
   t.y=clamp(t.y,0.15,26);
 }
 function _clampGrabTarget(){ _clampTarget(carGrab.target); }
+function clampBodyGrabTarget(){
+  const t=bodyGrab.target;
+  t.x=clamp(t.x,-BODY_LIM_X,BODY_LIM_X);
+  t.z=clamp(t.z,-BODY_LIM_Z,BODY_LIM_Z);
+  const ground=groundHeight(t.x,t.z);
+  t.y=clamp(t.y,ground+.15,ground+26);
+}
 _cv.addEventListener('pointerdown',e=>{
   _pointers.set(e.pointerId,{x:e.clientX,y:e.clientY}); _cv.setPointerCapture(e.pointerId);
   if(noclip.on&&_ncLookId===null)_ncLookId=e.pointerId; // el primer dedo en el escenario es el de MIRAR (el del pad nunca llega al canvas: es otro elemento)
-  if(orbit.on){ orbit.lastUse=performance.now(); orbit.returnT=0; } // tocar el escenario = estar usando la cámara libre: el regreso se cancela
-  if(!noclip.on&&!carGrab.active&&!rockGrab.active&&(e.button===undefined||e.button===0)&&vehMesh&&vehMesh.grp){
+  if(!noclip.on&&!carGrab.active&&!bodyGrab.body&&(e.button===undefined||e.button===0)&&vehMesh?.grp){
     _setRay(e);
-    const hits=_ray.intersectObject(vehMesh.grp,true);
-    if(hits.length){
-      const hp=hits[0].point;
-      carGrab.active=true; carGrab.pointerId=e.pointerId;
-      carGrab.target.copy(hp);
-      // the clicked point in vehicle space: the spring holds the
-      // car by exactly this spot until release
-      carGrab.local.copy(hp).sub(car.pos).applyQuaternion(_grabQ.copy(car.quat).invert());
-      car.asleep=false; car.restT=0; // wake it: a held car is a live car
-      _cv.style.cursor='grabbing';
-      return;
+    const roots=new Map([[vehMesh.grp,null]]);
+    for(const o of BODIES){
+      if(!o.dead&&o.mesh.visible&&(o.rock||o.kind==='sign'))roots.set(o.mesh,o);
     }
-    // No car under the pointer: try the rocks (meshes raycast back
-    // to their obstacle via userData.rockRef, set in makeRock).
-    if(typeof obstacles!=='undefined'){
-      const meshes=[];
-      for(const o of obstacles)if(o.rock&&o.mesh)meshes.push(o.mesh);
-      const rhits=meshes.length?_ray.intersectObjects(meshes,false):[];
-      if(rhits.length){
-        const o=rhits[0].object.userData.rockRef;
-        if(o){
-          const hp=rhits[0].point;
-          rockGrab.active=true; rockGrab.pointerId=e.pointerId; rockGrab.rock=o;
-          rockGrab.target.copy(hp);
-          o.mesh.updateMatrixWorld(true);
-          rockGrab.local.copy(o.mesh.worldToLocal(hp.clone())); // the hold stays glued to this spot of stone
-          o.rest=false; // wake it: stepRocks' spring takes it from here
-          _cv.style.cursor='grabbing';
-        }
+    for(const {object,point} of _ray.intersectObjects([...roots.keys()],true)){
+      let root=object;
+      while(root?.visible&&!roots.has(root))root=root.parent;
+      if(!root?.visible)continue;
+      const o=roots.get(root);
+      if(o){
+        bodyGrab.body=o;bodyGrab.pointerId=e.pointerId;
+        bodyGrab.startX=e.clientX;bodyGrab.startY=e.clientY;
+        bodyGrab.engaged=!isAnchored(o);
+        bodyGrab.target.copy(point);
+        o.mesh.worldToLocal(bodyGrab.local.copy(point));
+      }else{
+        carGrab.active=true;carGrab.pointerId=e.pointerId;
+        carGrab.target.copy(point);
+        carGrab.local.copy(point).sub(car.pos).applyQuaternion(_grabQ.copy(car.quat).invert());
+        car.asleep=false;car.restT=0;
       }
+      _cv.style.cursor='grabbing';
+      break;
     }
   }
 });
@@ -242,21 +237,31 @@ _cv.addEventListener('pointermove',e=>{
     if(_grabPoint(e)){ carGrab.target.copy(_dragP); _clampGrabTarget(); }
     return; // the grab owns this pointer: no orbit while holding the car
   }
-  if(rockGrab.active&&e.pointerId===rockGrab.pointerId){
-    if(_dragPoint(e,rockGrab.target)){ rockGrab.target.copy(_dragP); _clampTarget(rockGrab.target); }
-    return; // same: no orbit while holding a rock
+  if(bodyGrab.body&&e.pointerId===bodyGrab.pointerId){
+    if(!bodyGrab.engaged&&Math.hypot(e.clientX-bodyGrab.startX,e.clientY-bodyGrab.startY)<4)return;
+    if(_dragPoint(e,bodyGrab.target)){
+      bodyGrab.engaged=true;
+      bodyGrab.target.copy(_dragP);clampBodyGrabTarget();
+    }
+    return;
   }
   if(noclip.on){ // en noclip el arrastre es MIRAR: ni órbita ni agarres — rota SOLO el puntero de mirada (_ncLookId), así el dedo del pad (en su elemento) y cualquier otro toque no pelean con la rotación
     if(e.pointerId===_ncLookId){ noclip.yaw-=dx*0.0052; noclip.pitch=clamp(noclip.pitch-dy*0.0042,-1.45,1.45); }
     return;
   }
   if(!orbit.on){ if(Math.abs(dx)+Math.abs(dy)>2&&(e.pointerType==='mouse'||_pointers.size===1)) setOrbit(true); else return; }
-  orbit.lastUse=performance.now(); orbit.returnT=0; // orbitando o haciendo pellizco: la cámara libre está en uso
-  if(_pointers.size===1){ orbit.yaw-=dx*0.0055; orbit.pitch=clamp(orbit.pitch+dy*0.004,0.06,1.35); }
+  if(_pointers.size===1){
+    orbit.yaw-=dx*.0055;
+    orbit.pitch=clamp(orbit.pitch+dy*.004,.06,1.35);
+    orbitAdjusted=true;
+  }
   else if(_pointers.size===2){
     const pts=[..._pointers.values()];
     const d=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y);
-    if(_pinchD>0)orbit.dist=clamp(orbit.dist*(_pinchD/d),4.5,30);
+    if(_pinchD>0&&d>0){
+      orbit.dist=clamp(orbit.dist*_pinchD/d,4.5,30);
+      orbitAdjusted=true;
+    }
     _pinchD=d;
   }
 });
@@ -266,19 +271,17 @@ const _endPointer=e=>{
     _ncLookId=null;
     if(noclip.on&&_pointers.size)_ncLookId=_pointers.keys().next().value;
   }
-  if(orbit.on)orbit.lastUse=performance.now(); // el plazo de gracia del regreso cuenta desde que se suelta
+  if(orbitAdjusted&&!_pointers.size){storeOrbitPreference();orbitAdjusted=false;}
   if(carGrab.active&&e.pointerId===carGrab.pointerId){
     carGrab.active=false; carGrab.pointerId=-1; _cv.style.cursor='';
     // release: velocities are NOT touched — the car flies, falls or
     // keeps spinning with whatever the spring had given it
   }
-  if(rockGrab.active&&e.pointerId===rockGrab.pointerId){
-    rockGrab.active=false; rockGrab.pointerId=-1; rockGrab.rock=null; _cv.style.cursor='';
-    // release: the rock keeps its velocity and spin too (stepRocks
-    // settles it through the normal ground friction)
-  }
+  if(bodyGrab.body&&e.pointerId===bodyGrab.pointerId)releaseBodyGrab();
 };
-_cv.addEventListener('pointerup',_endPointer); _cv.addEventListener('pointercancel',_endPointer);
+_cv.addEventListener('pointerup',_endPointer);
+_cv.addEventListener('pointercancel',_endPointer);
+_cv.addEventListener('lostpointercapture',_endPointer);
 _cv.addEventListener('wheel',e=>{ e.preventDefault();
   if(noclip.on){ // en noclip la rueda avanza/retrocede sobre la mirada
     _ncDir.set(-Math.sin(noclip.yaw)*Math.cos(noclip.pitch),Math.sin(noclip.pitch),-Math.cos(noclip.yaw)*Math.cos(noclip.pitch));
@@ -290,11 +293,16 @@ _cv.addEventListener('wheel',e=>{ e.preventDefault();
     camera.getWorldDirection(_grabN);
     carGrab.target.addScaledVector(_grabN,-Math.sign(e.deltaY)*1.1); _clampGrabTarget(); return;
   }
-  if(rockGrab.active){ // same depth control while holding a rock
+  if(bodyGrab.body){
+    if(!e.deltaY)return;
+    bodyGrab.engaged=true;
     camera.getWorldDirection(_grabN);
-    rockGrab.target.addScaledVector(_grabN,-Math.sign(e.deltaY)*1.1); _clampTarget(rockGrab.target); return;
+    bodyGrab.target.addScaledVector(_grabN,-Math.sign(e.deltaY)*1.1);clampBodyGrabTarget();return;
   }
-  if(!orbit.on)setOrbit(true); orbit.dist=clamp(orbit.dist*(1+Math.sign(e.deltaY)*0.09),4.5,30); orbit.lastUse=performance.now(); orbit.returnT=0; },{passive:false});
+  if(!orbit.on)setOrbit(true);
+  orbit.dist=clamp(orbit.dist*(1+Math.sign(e.deltaY)*.09),4.5,30);
+  storeOrbitPreference();
+},{passive:false});
 /* Pull-to-refresh / overscroll guard: block the browser gesture on the
    canvas and page, without touching pedal or panel behaviour. */
 document.addEventListener('touchmove',e=>{ if(e.target===_cv||e.target===document.body)e.preventDefault(); },{passive:false});
@@ -302,9 +310,9 @@ document.addEventListener('gesturestart',e=>e.preventDefault());
 addEventListener('keydown',e=>{
   if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code))e.preventDefault();
   keys[e.code]=true;
-  if(e.code==='KeyR')resetCar();
-  if(e.code==='KeyC'&&!noclip.on){setOrbit(false);camMode=(camMode+1)%3;updateCamBtn();} // en noclip, C es «bajar»
-  if(e.code==='KeyO'&&!noclip.on)setOrbit(!orbit.on);
+  if(e.code==='KeyR'&&!e.repeat)restartCurrentMap();
+  if(e.code==='KeyC'&&!noclip.on&&!e.repeat)cycleCamera(); // en noclip, C es «bajar»
+  if(e.code==='KeyO'&&!noclip.on&&!e.repeat)setOrbit(!orbit.on);
   /* L tiene dos trabajos según el momento de la grabadora: con
      la historia en el pasado (el cursor detrás del presente) es
      el AVANCE mantenido de la grabadora — mantener para volver
@@ -316,7 +324,7 @@ addEventListener('keydown',e=>{
      sin parar mientras se recorre. */
   if(e.code==='KeyL'&&!e.repeat){
     if(typeof timeCtl!=='undefined'&&typeof timeHead==='function'&&typeof startTimeFwd==='function'&&timeCtl.cursor<timeHead()){ startTimeFwd(); if(typeof showTimePanel==='function')showTimePanel(); }
-    else{ opts.lock=!opts.lock; syncToggles(); }
+    else if(!spec.roadAssist){ opts.lock=!opts.lock; syncToggles();storeDrivingOptions(); }
   }
   if(!e.repeat&&e.code==='KeyT'&&typeof toggleSlowmo==='function')toggleSlowmo(); // cámara lenta on/off (panel in 13-ui)
   if(!e.repeat&&e.code==='Space'&&!noclip.on&&typeof timePedalPlay==='function')timePedalPlay(); // freno de mano por teclado (Espacio): también es play pausado en un punto del tiempo, igual que el botón táctil de la palanca
@@ -368,7 +376,7 @@ function readKeys(){
   const l=keys.KeyA||keys.ArrowLeft, r=keys.KeyD||keys.ArrowRight;
   const target=(l?-1:0)+(r?1:0);
   input.steerKey=target;
-  if(keys.ShiftLeft||keys.ShiftRight){if(!opts.low){opts.low=true;syncToggles();}}
+  if(keys.ShiftLeft||keys.ShiftRight){if(spec.gearbox?.lowRange!==false&&!opts.low){opts.low=true;syncToggles();storeDrivingOptions();}}
 }
 /* MULTITÁCTIL REAL: cada control táctil (pedales, direccionales y
    freno de mano) se maneja con Pointer Events y lleva SU PROPIO

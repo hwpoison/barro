@@ -9,14 +9,22 @@ const $=id=>document.getElementById(id);
    the rest of the UI. Every handler below goes through it. */
 const wire=(id,prop,fn)=>{const el=$(id); if(el)el[prop]=fn;};
 function syncToggles(){
-  const map={togAWD:opts.awd,togLock:opts.lock,togLow:opts.low,togTC:opts.tc,togAssist:opts.assist>0};
-  for(const id in map){const el=$(id); if(el)el.classList.toggle('on',!!map[id]);}
+  const map={togAWD:awdEnabled(),togLock:diffLocked(),togLow:lowRangeEnabled(),togTC:tractionControl(),togABS:brakeAssist(),togAssist:opts.assist>0};
+  if($('togLock'))$('togLock').disabled=!!spec.roadAssist;
+  if($('togAWD'))$('togAWD').disabled=!!spec.drive;
+  if($('togLow'))$('togLow').disabled=spec.gearbox?.lowRange===false;
+  for(const id in map){
+    const el=$(id);if(!el)continue;
+    el.classList.toggle('on',!!map[id]);
+    el.setAttribute('aria-pressed',String(!!map[id]));
+  }
 }
-wire('togAWD','onclick',()=>{if(spec.drive)return;opts.awd=!opts.awd;syncToggles();});
-wire('togLock','onclick',()=>{opts.lock=!opts.lock;syncToggles();});
-wire('togLow','onclick',()=>{opts.low=!opts.low;syncToggles();});
-wire('togTC','onclick',()=>{opts.tc=!opts.tc;syncToggles();});
-wire('togAssist','onclick',()=>{opts.assist=opts.assist>0?0:VD.CONFIG.steer.assist;syncToggles();});
+wire('togAWD','onclick',()=>{if(spec.drive)return;opts.awd=!opts.awd;syncToggles();storeDrivingOptions();});
+wire('togLock','onclick',()=>{if(spec.roadAssist)return;opts.lock=!opts.lock;syncToggles();storeDrivingOptions();});
+wire('togLow','onclick',()=>{if(spec.gearbox?.lowRange===false)return;opts.low=!opts.low;syncToggles();storeDrivingOptions();});
+wire('togTC','onclick',()=>{const option=spec.roadAssist?'raceTC':'tc';opts[option]=!opts[option];syncToggles();storeDrivingOptions();});
+wire('togABS','onclick',()=>{const option=spec.roadAssist?'raceABS':'abs';opts[option]=!opts[option];syncToggles();storeDrivingOptions();});
+wire('togAssist','onclick',()=>{opts.assist=opts.assist>0?0:VD.CONFIG.steer.assist;syncToggles();storeDrivingOptions();});
 /* --- Slow motion (panel Cámara lenta) --------------------------------
    State lives in slowMo (09-physics-state); the main loop reads it
    through timeScale(). This block owns every control: the panel's
@@ -60,10 +68,12 @@ function syncGfxUI(){
 syncGfxUI();
 function setSlowmoScale(v){
   slowMo.scale=clamp(parseFloat(v)||1,0.05,1);
+  storePreference('slowMotion',{...slowMo});
   syncSlowmoUI();
 }
 function setSlowmoActive(on){
   slowMo.active=!!on;
+  storePreference('slowMotion',{...slowMo});
   car.asleep=false; car.restT=0; // wake the car so the change is visible at once
   syncSlowmoUI();
 }
@@ -127,7 +137,7 @@ bindTapBtn('tSlowmo',()=>cycleSlowmo());
    toque (repairVehicle + resetCar, que de por sí también repara y
    repone los conos; la llamada explícita garantiza la reparación
    aunque cambie ese detalle). */
-bindTapBtn('tResetRepair',()=>{ if(typeof repairVehicle==='function')repairVehicle(); resetCar(); });
+bindTapBtn('tResetRepair',()=>restartCurrentMap());
 /* --- Botón de TIEMPO (reloj de arena SVG) y su ÓRBITA animada -------
    #tTime es el ÚNICO botón de tiempo de la botonera: reemplaza a
    los botones sueltos de la grabadora. Al presionarlo, los cuatro
@@ -340,7 +350,7 @@ function setTransMode(m){
   if(m===transMode){syncShifter();return;}
   if(m==='manual'){ manualGear=car.gear===-1?-1:car.gear===0?0:clamp(car.gear,1,topGear()); }
   else { autoLever=manualGear===-1?'R':manualGear===0?'N':'D'; if(manualGear>=1)car.gear=manualGear; }
-  transMode=m; syncShifter();
+  transMode=m; syncShifter();storePreference('transmission',m);
 }
 function shiftUp(){
   if(transMode==='manual'){setManualGear(Math.min(topGear(),manualGear+1));}
@@ -370,8 +380,9 @@ wire('togTransMode','onclick',()=>setTransMode(transMode==='auto'?'manual':'auto
    the telemetry / category panels, the grip line of Ayuda) or, for
    the headless plates (velocímetro, terreno, rendimiento), by any
    part that is not a control. Mouse and touch (pointer events).
-   Positions live in panelPos — memory of this session only. */
+   panelPos guarda la posición pedida, incluso al cambiar de viewport. */
 const panelPos={};
+const scrollableCatPanels=new Set(['panelLocations','panelSituations','panelEquipment','panelWeather']);
 function makeDraggable(el,handle){
   if(!el)return;
   const grab=handle||el;
@@ -390,6 +401,8 @@ function makeDraggable(el,handle){
       el.style.left=nx+'px'; el.style.top=ny+'px';
       el.style.right='auto'; el.style.bottom='auto';
       panelPos[el.id]={x:nx,y:ny};
+      if(scrollableCatPanels.has(el.id))fitPanelScroll(el,ny);
+      if(el.id==='panelParts')fitPartsScroll(el,ny);
     };
     const up=ev=>{
       if(ev.pointerId!==drag.id)return;
@@ -397,6 +410,7 @@ function makeDraggable(el,handle){
       grab.removeEventListener('pointermove',move);
       grab.removeEventListener('pointerup',up);
       grab.removeEventListener('pointercancel',up);
+      if(panelPos[el.id])storePanelPosition(el.id);
     };
     grab.addEventListener('pointermove',move);
     grab.addEventListener('pointerup',up);
@@ -412,13 +426,14 @@ function makeDraggable(el,handle){
   makeDraggable($('gauge'));
   makeDraggable($('terrainBox'));
   makeDraggable($('perfBox'));
+  makeDraggable($('driverMap'));
 }
 /* Default layout of the category panels: stacked in the right
    column (on narrow screens a second column opens on the left, and
    Controles sits bottom-left on wide screens) — until the user
    drags any of them somewhere else. */
 function stackCatPanels(){
-  const ids=['panelVehicle','panelTire','panelDrive','panelDiff','panelGearbox','panelControls','panelTime','panelSituations'];
+  const ids=['panelVehicle','panelEquipment','panelParts','panelWeather','panelTire','panelDrive','panelDiff','panelGearbox','panelControls','panelTime','panelLocations','panelSituations'];
   /* Modo horizontal (body.landscape, ver el bloque de orientación al
      final de este módulo): columnas más angostas (200 px, el ancho
      .catPanel de las reglas landscape en main.css), la derecha
@@ -436,37 +451,70 @@ function stackCatPanels(){
   ids.forEach(id=>{
     const el=$(id); if(!el)return;
     if(el.style.display==='none')return; // hidden panels take no column space; they get stacked when opened from the ☰ menu
-    if(panelPos[id]){ el.style.left=panelPos[id].x+'px'; el.style.top=panelPos[id].y+'px'; el.style.right='auto'; el.style.bottom='auto'; return; }
+    if(panelPos[id]){
+      applySavedPanelPosition(el);
+      return;
+    }
     if(id==='panelControls'&&!narrow&&!land){ el.style.left='8px'; el.style.top='auto'; el.style.right='auto'; el.style.bottom='8px'; return; }
     const h=el.offsetHeight;
     if(y+h>innerHeight-6&&ci<cols.length-1){ ci++; y=cols[ci].y; }
+    if(scrollableCatPanels.has(id)&&innerHeight-y<275){
+      const top=land?48:58;
+      el.style.left=edge+'px';el.style.top=top+'px';el.style.right='auto';el.style.bottom='auto';
+      fitPanelScroll(el,top);
+      return;
+    }
+    if(id==='panelParts'&&innerHeight-y<340){
+      const top=land?48:Math.max(48,Math.min(215,innerHeight-350));
+      el.style.left=edge+'px';el.style.top=top+'px';el.style.right='auto';el.style.bottom='auto';
+      fitPartsScroll(el,top);
+      return;
+    }
     el.style.left=Math.max(4,cols[ci].x)+'px'; el.style.top=y+'px';
     el.style.right='auto'; el.style.bottom='auto';
-    y+=h+6;
+    if(scrollableCatPanels.has(id))fitPanelScroll(el,y);
+    if(id==='panelParts')fitPartsScroll(el,y);
+    y+=el.offsetHeight+6;
   });
 }
+function applySavedPanelPosition(el){
+  const requested=panelPos[el.id];
+  if(!requested||el.style.display==='none')return;
+  const x=clamp(requested.x,4,Math.max(4,innerWidth-el.offsetWidth-4));
+  const y=clamp(requested.y,4,Math.max(4,innerHeight-el.offsetHeight-4));
+  el.style.left=x+'px';el.style.top=y+'px';el.style.right='auto';el.style.bottom='auto';
+  if(el.id==='panelParts')fitPartsScroll(el,y);
+  if(scrollableCatPanels.has(el.id))fitPanelScroll(el,y);
+}
+function layoutPanels(){
+  stackCatPanels();
+  for(const id of ['gauge','help','telemetry','terrainBox','perfBox','panelSlowmo','driverMap']){
+    const el=$(id);if(el)applySavedPanelPosition(el);
+  }
+}
+function fitPartsScroll(el,top){
+  el.style.setProperty('--parts-scroll-height',Math.max(70,innerHeight-top-51)+'px');
+}
+function fitPanelScroll(el,top){
+  el.style.setProperty('--panel-scroll-height',Math.max(84,innerHeight-top-78)+'px');
+}
 stackCatPanels();
-/* Default panel visibility, enforced explicitly at startup (not
-   left to whatever the markup/CSS happened to say): the ONLY
-   panel visible is Rendimiento (perfBox, FPS). Everything else —
-   Vehículo, Controles, Telemetría, Ayuda, Neumático, Tracción y
-   ayudas, Diferenciales, Caja de cambios, Cámara lenta and
-   Terreno actual — starts hidden and only opens from the
-   ☰ dropdown. Every panel carries a × close button in its
-   top-right corner (static in the markup; created here as a
-   fallback if one is missing) that hides it again — the
-   dropdown reopens it. */
-const PANEL_IDS=['telemetry','help','panelVehicle','panelTire','panelDrive','panelDiff','panelGearbox','panelControls','panelSlowmo','panelTime','panelSituations','perfBox','terrainBox'];
+const PANEL_IDS=['telemetry','help','panelVehicle','panelEquipment','panelParts','panelWeather','panelTire','panelDrive','panelDiff','panelGearbox','panelControls','panelSlowmo','panelTime','panelLocations','panelSituations','perfBox','terrainBox','driverMap'];
+function setPanelShown(id,show){
+  const el=$(id);if(!el)return;
+  el.style.display=show?'block':'none';
+  storePanelVisibility(id,show);
+  layoutPanels();
+}
 {
-  for(const id of ['telemetry','help','panelSlowmo','panelTime','panelSituations','terrainBox','panelTire','panelDrive','panelDiff','panelGearbox','panelVehicle','panelControls']){ const el=$(id); if(el)el.style.display='none'; }
-  for(const id of ['perfBox']){ const el=$(id); if(el&&el.style.display==='none')el.style.display='block'; }
   const wireClose=(b,el)=>{
     if(b.dataset.wired)return;
     b.dataset.wired='1';
     b.addEventListener('pointerdown',e=>e.stopPropagation()); // never starts a panel drag
-    b.addEventListener('click',e=>{ e.stopPropagation(); el.style.display='none'; });
+    b.addEventListener('click',e=>{ e.stopPropagation(); setPanelShown(el.id,false); });
   };
   for(const id of PANEL_IDS){
+    if(id==='driverMap')continue;
     const el=$(id); if(!el)continue;
     let b=el.querySelector('.panelClose');
     if(!b){
@@ -485,7 +533,7 @@ const PANEL_IDS=['telemetry','help','panelVehicle','panelTire','panelDrive','pan
    de tiempo nunca oculta el panel que acaba de pedir). */
 function showTimePanel(){
   const el=$('panelTime'); if(!el)return;
-  if(el.style.display==='none'||getComputedStyle(el).display==='none'){ el.style.display='block'; stackCatPanels(); }
+  if(el.style.display==='none'||getComputedStyle(el).display==='none')setPanelShown('panelTime',true);
 }
 /* Menu button (top-left): opens a dropdown whose entries show/hide
    the panels. The ONLY panel visible at load is the performance
@@ -508,14 +556,17 @@ function showTimePanel(){
     b.onclick=()=>{
       const el=$(b.dataset.panel); if(!el){ setOpen(false); return; }
       const show=!isShown(b.dataset.panel);
-      el.style.display=show?'block':'none';
-      if(show)stackCatPanels(); // place a freshly opened category panel in the column instead of on top of the others
+      setPanelShown(b.dataset.panel,show);
+      if(show&&b.dataset.panel==='panelEquipment')updateVehicleEquipmentPanel();
+      if(show&&b.dataset.panel==='panelWeather')updateWeatherPanel(true);
+      if(show&&b.dataset.panel==='panelParts')updatePartsPanel(0,true);
       setOpen(false);
     };
   });
   $('menuDriver').onclick=()=>{
-    if(noclip.on)setNoclip(false);setOrbit(false);camMode=camMode===3?0:3;
-    updateCamBtn();setOpen(false);
+    const inDriverView=camMode===3&&!orbit.on&&!noclip.on;
+    if(noclip.on)setNoclip(false);setOrbit(false);camMode=inDriverView?0:3;
+    updateCamBtn();storePreference('camera',camMode);setOpen(false);
   };
   const mm=$('menuMute');
   if(mm)mm.onclick=e=>{ e.stopPropagation(); if(typeof toggleAudioMute==='function')toggleAudioMute(); };
@@ -524,30 +575,50 @@ function showTimePanel(){
   // Cerramos el menú al elegir calidad: su fondo desenfocado se compone
   // sobre cada fotograma mientras está abierto, especialmente caro en móvil.
   drop.querySelectorAll('[data-gfx]').forEach(b=>{
-    b.onclick=e=>{e.stopPropagation();setOpen(false);applyGfxPreset(b.dataset.gfx);};
+    b.onclick=e=>{e.stopPropagation();setOpen(false);applyGfxPreset(b.dataset.gfx);storePreference('graphics',gfxPreset);};
   });
   document.addEventListener('pointerdown',()=>setOpen(false));
   document.addEventListener('keydown',e=>{ if(e.code==='Escape')setOpen(false); });
   }
 }
-wire('btnReset','onclick',()=>resetCar());
-wire('btnClearRuts','onclick',()=>{for(let g=0;g<4;g++)markWholeLayer(g);churn.forEach((v,i)=>{if(v){churn[i]=0;dirtyCells.add(i);}});packed.fill(0);skid.fill(0);car.asleep=false;car.restT=0;deform.fill(0);for(let i=0;i<GRID_N*GRID_N;i++)dirtyCells.add(i);refreshDeformedVertices();PONDS.forEach(pd=>pd.reset());floodReset();slumpSet.clear();waterBodies.forEach(b=>{b.refresh(b.pond?b.pond.p.x:view.pos.x,b.pond?b.pond.p.z:b.z0+(b.nz-1)*b.dz/2,WORLD,null);b.upload(true);});});
-function updateCamBtn(){const indicator=$('driverState');if(indicator)indicator.textContent=camMode===3&&!noclip.on?'● activa':'○ inactiva';const b=$('btnCam'); if(b){const lb=b.querySelector('.lbl'); if(lb)lb.textContent='Cámara: '+(CAMNAMES[camMode]||'conductor')+' (C)';}}
-wire('btnCam','onclick',()=>{setOrbit(false);camMode=(camMode+1)%CAMNAMES.length;updateCamBtn();});
+wire('btnReset','onclick',()=>restartCurrentMap());
+wire('btnClearRuts','onclick',()=>{
+  if(timeCtl.mode!=='live')dvrPlayLive();
+  clearTyreMarks();
+  for(let g=0;g<4;g++)markWholeLayer(g);
+  churn.forEach((v,i)=>{if(v){churn[i]=0;dirtyCells.add(i);}});
+  packed.fill(0);skid.fill(0);car.asleep=false;car.restT=0;deform.fill(0);
+  for(let i=0;i<GRID_N*GRID_N;i++)dirtyCells.add(i);
+  refreshDeformedVertices();PONDS.forEach(pd=>pd.reset());floodReset();slumpSet.clear();
+  waterBodies.forEach(b=>{b.refresh(b.pond?b.pond.p.x:view.pos.x,b.pond?b.pond.p.z:b.z0+(b.nz-1)*b.dz/2,WORLD,null);b.upload(true);});
+});
+function updateCamBtn(){
+  const indicator=$('driverState');
+  if(indicator)indicator.textContent=camMode===3&&!orbit.on&&!noclip.on?'● activa':'○ inactiva';
+  const label=$('btnCam')?.querySelector('.lbl');
+  if(label)label.textContent='Cámara: '+(orbit.on?'libre':CAMNAMES[camMode]||'conductor')+' (C)';
+}
+function cycleCamera(){
+  if(orbit.on){setOrbit(false);return;}
+  camMode=camMode>=CAMNAMES.length?0:(camMode+1)%CAMNAMES.length;
+  updateCamBtn();
+  storePreference('camera',camMode);
+}
+wire('btnCam','onclick',cycleCamera);
 wire('btnOrbit','onclick',()=>setOrbit(!orbit.on));
 const vehicleSelect=$('selVehicle');
 if(vehicleSelect){vehicleSelect.replaceChildren();for(const [key,v] of Object.entries(VEHICLES))vehicleSelect.add(new Option(v.name+' · '+v.mass+' kg',key));vehicleSelect.value=specKey;}
-/* Opciones que dependen de la ficha vigente (spec ya asignada):
-   el Fórmula 1 es tracción trasera — se desconecta el 4×4 al
-   elegirlo — y corre SOLO con sus slicks propios (305 delante /
-   405 detrás, spec.tyreW): al elegirlo se impone su preset de
-   neumático y el selector queda bloqueado; al salir del F1 se
-   vuelve al all-terrain de siempre y el selector se libera. */
+function canMountTyre(key){
+  return spec.tyreOptions?.includes(key)??(Object.hasOwn(TIRES,key)&&!TIRES[key].race);
+}
 function applySpecOptions(){
-  if(spec.drive&&opts.awd){ opts.awd=false; syncToggles(); }
+  syncToggles();
+  const key=tyrePreference();
+  tire=TIRES[key];
   const selT=$('selTire');
-  if(spec.fixedTire){ tire=TIRES[spec.fixedTire]; if(selT){ selT.value=spec.fixedTire; selT.disabled=true; } }
-  else{ if(tire===TIRES.f1slick){ tire=TIRES.at; if(selT)selT.value='at'; } if(selT)selT.disabled=false; }
+  if(!selT)return;
+  for(const option of selT.options)option.disabled=option.hidden=!canMountTyre(option.value);
+  selT.value=key;
 }
 /* Reconstruye la malla del vehículo `key` EN EL SITIO: ficha, malla
    y ruedas nuevas, misma pose y mismo mundo. Lo usa el selector
@@ -555,7 +626,8 @@ function applySpecOptions(){
    rebobinando o avanzando (dvrApplyDiscrete, 15-time). */
 function rebuildVehicleMeshFor(key){
   specKey=key; spec=VEHICLES[key];
-  scene.remove(vehMesh.grp); vehMesh=buildVehicleMesh(spec); applyRealModel(vehMesh,specKey); resetWheels(); applySpecOptions();
+  applySpecOptions();
+  scene.remove(vehMesh.grp); vehMesh=buildVehicleMesh(spec); applyRealModel(vehMesh,specKey); resetWheels();
 }
 wire('selVehicle','onchange',e=>{
   /* El valor del selector se valida ANTES de tocar el estado: un
@@ -585,196 +657,32 @@ wire('selVehicle','onchange',e=>{
   }
   rebuildVehicleMeshFor(e.target.value);
   swapVehicleState();
+  restoreVehicleEquipment();
+  if(!car.ignition)car.rpm=0;
+  storePreference('vehicle',specKey);
 });
 wire('btnRepair','onclick',()=>{repairVehicle();resetCones();});
-/* --- Panel SITUACIONES ------------------------------------------------
-   Situaciones de prueba para los sistemas de daño. El panel lleva
-   SOLO botones (sin descripciones) y cada botón se apoya en un
-   sistema general que ya existe — nada de casos especiales por
-   modo:
-     · las rocas nacen con makeRock (06-damage): masa real por
-       volumen × densidad del material elegido, entran en el registro BODIES
-       y las resuelve el mismo solver unificado que todo lo demás;
-       makeRock las apoya en el suelo, así que acá se REUBICA la
-       malla en el punto de spawn y se le da velocidad/giro inicial:
-       desde ese instante es una roca más del mundo.
-     · las alturas de caída se miden desde el punto más alto del
-       casco EN EL MUNDO en ese instante (sitTopY: las esquinas de
-       la caja real de hullBox, 05, rotadas por la orientación
-       actual), no desde una constante ni desde el techo local:
-       derecho es el techo, volcado es el piso dado vuelta, y la
-       roca cae siempre desde arriba del vehículo, esté como
-       esté. Vale para el buggy, la SUV, la pickup, el F1 y
-       cualquier modelo futuro.
-     · «Motor muerto» aplica el daño por la vía general yieldPanel
-       (hp por zona, abolladuras, piezas que se desprenden) y el
-       pestillo checkEngineDeath hace el resto; «Perder una rueda»
-       llama a loseWheel, el mismo desprendimiento que produce un
-       golpe real contra una rueda.
-     · «Caída» y «Vuelco» solo cambian la pose/velocidad del coche:
-       el daño de aterrizaje (amortiguadores, panza, techo) lo
-       calcula la física de siempre al tocar el suelo.
-     · «Limpiar restos» retira solo lo que el panel spawneó: las
-       rocas nacen marcadas (o.sit) y las piezas desprendidas por
-       esos impactos heredan la marca en addDebris (06);
-       clearSitRemains borra únicamente los cuerpos marcados, sin
-       tocar las rocas/conos/señales del mundo ni el vehículo. */
-function sitUp(){ return V3(0,1,0).applyQuaternion(car.quat); }
-function sitRoofY(){ const b=(typeof hullBox==='function')?hullBox():null; return (b&&isFinite(b.max.y))?b.max.y:spec.bodyH+0.6; }
-/* Punto más alto del casco EN EL MUNDO en este instante, como
-   offset vertical desde car.pos: las 8 esquinas de la caja real
-   (hullBox, espacio local) rotadas por la orientación actual.
-   Derecho coincide con el techo (sitRoofY); VOLCADO, el techo
-   queda abajo y el punto alto es el piso dado vuelta — las
-   rocas de caída y la del techo se miden desde acá para caer o
-   apoyarse siempre desde ARRIBA del vehículo, esté como esté,
-   y no spawnear debajo de él. */
-function sitTopY(){
-  const b=(typeof hullBox==='function')?hullBox():null;
-  if(!b||!isFinite(b.max.y))return spec.bodyH+0.6;
-  let top=-Infinity;
-  for(const x of [b.min.x,b.max.x])for(const y of [b.min.y,b.max.y])for(const z of [b.min.z,b.max.z]){
-    const wy=V3(x,y,z).applyQuaternion(car.quat).y; if(wy>top)top=wy;
-  }
-  return top;
+function syncDamageOption(){
+  const control=$('togDamage');if(!control)return;
+  control.classList.toggle('on',damageOn);
+  control.setAttribute('aria-pressed',String(damageOn));
+  control.textContent=damageOn?'Daño activado':'Daño desactivado';
 }
-function sitSpawnRock(R,center,vel,ang){
-  const mesh=new THREE.Mesh(new THREE.DodecahedronGeometry(R,0),rockMat);
-  mesh.position.copy(center);
-  mesh.rotation.set(Math.random()*3,Math.random()*3,Math.random()*3);
-  mesh.castShadow=true; scene.add(mesh);
-  const o=makeRock(mesh,center.x,center.z,R,STONES[$('sitStone').value]); // registra el cuerpo y le da masa real; lo apoya en el suelo…
-  mesh.position.copy(center); o.y=center.y;   // …y acá vuelve al punto de spawn, despierto y con su velocidad
-  o.vel.copy(vel); o.ang.copy(ang||V3());
-  o.rest=false; o.calmT=0; o.onCar=false;
-  o.sit=true; // marca de situación: «Limpiar restos» (clearSitRemains, 06) retira solo los cuerpos marcados
-  car.asleep=false; car.restT=0;
-  return o;
-}
-function sitDropRock(R,gap){ // roca enorme sobre el vehículo, a «gap» metros sobre su punto más alto EN EL MUNDO (sitTopY): cae desde arriba aunque el vehículo esté volcado
-  const c=car.pos.clone();
-  c.y+=sitTopY()+R*0.92+gap;
-  c.x+=(Math.random()-0.5)*0.5;
-  c.z+=(Math.random()-0.5)*0.5;
-  sitSpawnRock(R,c,V3(),V3((Math.random()-0.5)*1.2,(Math.random()-0.5)*1.2,(Math.random()-0.5)*1.2));
-}
-// Misma masa y velocidad frente al poste; solo cambia la altura del blanco.
-function testSignImpact(height){
-  const f=V3(0,0,-1).applyQuaternion(car.quat);f.y=0;if(f.lengthSq()<0.01)f.set(0,0,-1);f.normalize();
-  const at=car.pos.clone().addScaledVector(f,spec.len*0.5+4);
-  const sign=makeSign('PRUEBA',at.x,at.z,Math.atan2(f.x,f.z),'#e6c98c');sign.sit=true;
-  const origin=sign.mesh.position.clone().addScaledVector(f,-1.3);
-  origin.y+=height+0.5*9.81*(1.3/5)**2;
-  const stone=sitSpawnRock(0.13,origin,f.multiplyScalar(5),V3());stone.mesh.quaternion.identity();
-}
-// Repite punto de partida, velocidad y giro de las ruedas con el daño actual.
-function testMudCrossing(){
-  // La ribera húmeda desemboca en el vado. Salir fuera de los terraplenes de cemento.
-  const river=RIVERS[0],z=river.z1+1.8;
-  let x=-12;while(x<WORLD/2&&zoneAt(x,z)!=='wetmud')x+=1;
-  const previous=car.pos.clone(),inverse=car.quat.clone().invert();
-  car.pos.set(x,groundHeight(x,z)+spec.radius+spec.travel+0.12,z);car.quat.identity();
-  car.vel.set(0,0,-12);car.angVel.set(0,0,0);car.asleep=false;car.pinned=false;car.restT=car.pinT=0;
-  for(const piece of debris)if(piece.pin){
-    piece.mesh.position.sub(previous).applyQuaternion(inverse).add(car.pos);
-    piece.mesh.quaternion.premultiply(inverse);piece.vel.copy(car.vel);piece.ang.set(0,0,0);
-  }
-  for(const w of car.wheels){
-    w.steer=0;w.solid=null;w.contact=false;w.compVel=0;w.over=0;w.compression=0;
-    w.lastX=w.skidX=w.lastDepth=w.aLag=undefined;w.omega=w.lost?0:12/spec.radius;
-  }
-  warm.clear();
-}
-// El ensayo solo fija las condiciones iniciales. El mismo contacto, trabajo
-// de impacto y resistencia del bastidor deciden el resultado durante el juego.
-function sitSideImpact(speed){
-  const b=hullBox(),side=V3(1,0,0).applyQuaternion(car.quat);
-  const center=V3(0,b.min.y+(b.max.y-b.min.y)*0.44,0).applyQuaternion(car.quat).add(car.pos);
-  const R=0.75,travel=2.5,origin=center.clone().addScaledVector(side,-(spec.wid*0.5+R+travel));
-  origin.y+=0.5*9.81*(travel/speed)**2;
-  const rock=sitSpawnRock(R,origin,side.multiplyScalar(speed).add(car.vel),V3());
-  rock.mesh.quaternion.identity();
-  return rock;
-}
-wire('sitSide','onclick',()=>sitSideImpact(16));
-wire('sitSideSevere','onclick',()=>sitSideImpact(36));
-wire('sitLaguna','onclick',()=>{
-  resetCar();const a=lagLine[0],b=lagLine[1];
-  car.pos.set(a.x,groundHeight(a.x,a.z)+spec.radius+spec.travel+.15,a.z);
-  car.quat.setFromAxisAngle(V3(0,1,0),Math.atan2(a.x-b.x,a.z-b.z));
-  warm.clear();camPos.copy(car.pos);syncToggles();syncShifter();
+wire('togDamage','onclick',()=>{damageOn=!damageOn;syncDamageOption();storePreference('damage',damageOn);});
+wire('selDiff','onchange',e=>{if(['open','std','lsd'].includes(e.target.value))opts.diff=e.target.value;car.asleep=false;e.target.blur();storeDrivingOptions();});
+wire('selTire','onchange',e=>{
+  ensureSpec();
+  const key=canMountTyre(e.target.value)?e.target.value:tyrePreference();
+  e.target.value=key;
+  const selected=TIRES[key];
+  if(selected===tire)return;
+  if(timeCtl.mode!=='live')dvrPlayLive();
+  tire=selected;
+  storePreference(spec.tyreOptions?'f1Tyre':'tyre',key);
+  car.wheels.forEach(resetTyreHeat);
+  car.asleep=false;car.restT=0;
+  scene.remove(vehMesh.grp);vehMesh=buildVehicleMesh(spec);applyRealModel(vehMesh,specKey);
 });
-wire('sitOval','onclick',()=>{
-  resetCar();const x=(OVAL.left+OVAL.right)/2-24,z=OVAL.radius;
-  car.pos.set(x,groundHeight(x,z)+spec.radius+spec.travel+.15,z);
-  car.quat.setFromAxisAngle(V3(0,1,0),-Math.PI/2);
-  warm.clear();syncToggles();syncShifter();
-});
-wire('sitRunway','onclick',()=>{
-  resetCar();car.quat.setFromAxisAngle(V3(0,1,0),-Math.PI/2);
-  car.pos.set(100,groundHeight(100,18)+spec.radius+spec.travel+.15,18);
-  opts.low=false;transMode='auto';autoLever='D';warm.clear();syncToggles();syncShifter();
-});
-wire('sitMudCross','onclick',testMudCrossing);
-wire('sitSignLow','onclick',()=>testSignImpact(0.25));
-wire('sitSignHigh','onclick',()=>testSignImpact(1.85));
-wire('sitRockHigh','onclick',()=>sitDropRock(1.5,18));
-wire('sitRockMid','onclick',()=>sitDropRock(1.5,7));
-wire('sitRockLow','onclick',()=>sitDropRock(1.5,1.5));
-wire('sitRockShot','onclick',()=>{ // roca disparada de frente, con tiro parabólico compensado al centro del casco
-  const b=(typeof hullBox==='function')?hullBox():null;
-  const cy=(b&&isFinite(b.max.y))?(b.max.y+b.min.y)/2:0.6;
-  const fwd=V3(0,0,-1).applyQuaternion(car.quat); fwd.y=0;
-  if(fwd.lengthSq()<1e-4)fwd.set(0,0,-1); fwd.normalize();
-  const target=car.pos.clone().addScaledVector(sitUp(),cy+0.2);
-  const dist=17, speed=26, t=dist/speed;
-  const spawn=target.clone().addScaledVector(fwd,dist);
-  const vel=target.clone().sub(spawn).divideScalar(t); vel.y+=0.5*9.81*t; // compensa la caída durante el vuelo
-  sitSpawnRock(1.1,spawn,vel,V3(2.2,0.8,0.4));
-});
-wire('sitRain','onclick',()=>{ // varias rocas sobre y alrededor del vehículo
-  for(let i=0;i<8;i++){
-    const R=0.55+Math.random()*0.6, a=Math.random()*Math.PI*2, rad=Math.random()*6.5;
-    const c=car.pos.clone();
-    c.x+=Math.cos(a)*rad; c.z+=Math.sin(a)*rad; c.y+=13+Math.random()*7;
-    sitSpawnRock(R,c,V3(0,-2,0),V3((Math.random()-0.5)*2,(Math.random()-0.5)*2,(Math.random()-0.5)*2));
-  }
-});
-wire('sitRoof','onclick',()=>{ // roca apoyada sobre el vehículo: nace con la velocidad del coche y la fricción la lleva; se apoya en el punto más alto EN EL MUNDO (sitTopY), así con el coche volcado queda sobre el piso dado vuelta y no debajo
-  const R=0.6;
-  const c=car.pos.clone(); c.y+=sitTopY()+R*0.92+0.12;
-  sitSpawnRock(R,c,car.vel.clone(),car.angVel.clone());
-});
-wire('sitDrop','onclick',()=>{ // el vehículo cae desde altura: el daño de suspensión lo hace el aterrizaje real
-  car.pos.y+=11; car.vel.set(0,0,0); car.angVel.set(0,0,0);
-  car.asleep=false; car.restT=0;
-});
-wire('sitFlip','onclick',()=>{ // vuelco: giro de 180° sobre el eje longitudinal local y caída sobre el techo
-  car.quat.multiply(new THREE.Quaternion().setFromAxisAngle(V3(0,0,1),Math.PI));
-  car.pos.y+=1.0; car.vel.set(0,0,0); car.angVel.set(0,0,0);
-  car.asleep=false; car.restT=0;
-});
-wire('sitEngine','onclick',()=>{ // daño total por la vía general: yieldPanel por zona + pestillo de muerte del motor
-  sitDebrisT=simTime; // las piezas que este daño desprenda (vía pendingParts) nacen marcadas como restos de situación
-  if(!damageOn){ damageOn=true; const td=$('togDamage'); if(td){ td.classList.add('on'); td.textContent='Daño activado'; } }
-  const hl=spec.len/2, hw=spec.wid/2;
-  yieldPanel('frente',V3(0,0.25,-hl),V3(0,0,1),0.95);
-  yieldPanel('atras',V3(0,0.25,hl),V3(0,0,-1),0.95);
-  yieldPanel('izquierda',V3(-hw,0.25,0),V3(1,0,0),0.95);
-  yieldPanel('derecha',V3(hw,0.25,0),V3(-1,0,0),0.95);
-  yieldPanel('techo',V3(0,sitRoofY(),0),V3(0,-1,0),0.95);
-  yieldPanel('bajos',V3(0,-0.3,0),V3(0,1,0),0.95);
-  checkEngineDeath();
-});
-wire('sitWheel','onclick',()=>{ // desprende una rueda sana al azar, por el sistema general de desprendimiento
-  const alive=car.wheels.map((w,i)=>w.lost?-1:i).filter(i=>i>=0);
-  if(alive.length){ const d0=debris.length; loseWheel(alive[Math.floor(Math.random()*alive.length)]);
-    for(let i=d0;i<debris.length;i++)debris[i].sit=true; } // la pieza nace en el acto: se marca explícitamente como resto de situación
-});
-wire('sitClear','onclick',()=>clearSitRemains()); // retira solo los restos marcados de las situaciones (rocas y piezas), sin tocar el mundo ni el vehículo
-wire('togDamage','onclick',e=>{damageOn=!damageOn;e.target.classList.toggle('on',damageOn);e.target.textContent=damageOn?'Daño activado':'Daño desactivado';});
-wire('selDiff','onchange',e=>{opts.diff=e.target.value;car.asleep=false;e.target.blur();});
-wire('selTire','onchange',e=>{ ensureSpec(); if(e.target.value==='f1slick'&&!spec.fixedTire)e.target.value='at'; tire=TIRES[e.target.value]||TIRES.at; scene.remove(vehMesh.grp); vehMesh=buildVehicleMesh(spec); applyRealModel(vehMesh,specKey);});
 syncToggles(); updateCamBtn(); syncShifter();
 /* --- Modo horizontal (landscape) -----------------------------------
    SÍ se puede detectar el giro, por tres vías redundantes:
@@ -815,17 +723,11 @@ function applyOrientation(force){
      EVENTO como primer argumento (resize, change del MQ) y eso no
      debe contar como forzado. Sin argumento, comportamiento de
      siempre. */
-  if(force!==true&&land===_isLandscape)return;
+  if(force!==true&&land===_isLandscape){layoutPanels();return;}
   _isLandscape=land;
   document.body.classList.toggle('landscape',land);
   document.documentElement.classList.toggle('landscape',land);
-  for(const id in panelPos){
-    const el=$(id); if(!el)continue;
-    const w=el.offsetWidth||200, h=el.offsetHeight||80;
-    panelPos[id].x=clamp(panelPos[id].x,4,Math.max(4,innerWidth-w-4));
-    panelPos[id].y=clamp(panelPos[id].y,4,Math.max(4,innerHeight-h-4));
-  }
-  stackCatPanels();
+  layoutPanels();
   window.dispatchEvent(new Event('resize'));
 }
 if(_landMQ){ if(_landMQ.addEventListener)_landMQ.addEventListener('change',applyOrientation); else if(_landMQ.addListener)_landMQ.addListener(applyOrientation); }

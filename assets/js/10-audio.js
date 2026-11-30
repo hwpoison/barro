@@ -1,475 +1,12 @@
 /* ======== 10 · AUDIO — SFX y loops CC0: motor, barro, agua, impactos y ambientes ======== */
 'use strict';
-/* AUDIO — real recorded sound, all CC0 (sources in the header of the
-   original 06-audio.js and in the panel credits). The files live in
-   assets/audio/ in the project and are fetched from the same origin
-   and decoded with embedBytes (01-assets):
-   - Engine: diesel truck idle loop (Freesound / ReadeOnly, 6.07 s).
-     Waveform check (why it used to knock under acceleration): the
-     raw file's wrap jump |x[0]-x[last]| is 0.105 against a median
-     sample-to-sample delta of 0.016 — a real step, i.e. a click at
-     every wrap; and the old rate range topped at 2.19x, which wraps
-     the 6.07 s loop every ~2.8 s and spins the ~7 Hz combustion
-     pulses up to ~15 Hz, so accelerating produced a rhythmic
-     knocking/clatter. Fixes: the decoded buffer is crossfaded into
-     a seamless loop offline (makeLoopSeamless), playbackRate is
-     capped at ~1.5x (RPM is carried more by the lowpass and gain),
-     and the lowpass opens less far. If that file ever failed to
-     decode, the 38 s qubodup idle takes its place. A soft diesel
-     rev one-shot (chlund, CC0 — see the rev-replacement note
-     below; the old Dodge rev was removed at the user's request)
-     plays on engine start and on hard launches.
-   - Ambience: seamless forest + wind loops (SpritePilot, CC0) always
-     on at low volume; the river loop is gained by distance to the
-     river band.
-   - Mud/water: the splash sample (adiantheman) has a huge onset
-     transient (measured: max sample step 0.782 at 0.029 s, peak
-     0.975, energy decaying 0.20 -> 0.03 RMS), so retriggering it
-     every 0.55 s while churning mud — the old scheme — was a loud
-     knock ~twice a second, only in mud (reported by the user as
-     "golpeteo solo cuando piso el barro"). Now mud/water churn is a
-     continuous loop: the attack is cropped off and the body is
-     crossfaded seamless (makeLoopSeamless), played through a gain
-     that follows slip smoothly, so it sloshes instead of knocking.
-     The one-shot remains only for plunging into water, softened
-     (starts past the transient, gain capped).
-   - Churned mud: its own continuous loop (ahill86 «MudSquelch»,
-     CC0), separate from the water splash loop: the gain follows
-     mud slip, wheel sinkage and throttle, swelling when the
-     vehicle is stuck and digging itself in.
-   - Collisions: three tiers by normal impact speed, played from
-     damageAt() (which already gates <2.2 m/s and 0.18 s between
-     hits, so no per-substep retrigger): light tap = tm1000
-     «Skillet Hit», medium = newagesoup «med-metal-hit-05», heavy =
-     squareal «Car Crash»; a torn-off part or lost wheel adds
-     moxobna «crash.wav». All CC0 (Freesound), embedded like the rest.
-   - EQ + latency pass (measured with ffmpeg astats/silencedetect and
-     sample-level onset analysis, files re-processed and re-embedded;
-     engine idle ReadeOnly is the loudness reference, RMS -20.4 dB,
-     left untouched): the detach crash was the worst on both counts —
-     RMS -12.5 dB with peaks at +2.6 dB (clipping, ~12 dB hotter than
-     the engine at full load through its playback gain) and its real
-     transient only arrived 0.51 s into the file (first 0.5 s is a
-     quiet scrape at RMS -44..-36 dB), which was the perceived delay.
-     Now: head trimmed to the transient (onset 0.02 ms), peak capped
-     at -1 dB, RMS -18.0. Also trimmed: hit-medium head 92 -> 3 ms,
-     hit-light 50 -> 2 ms, fallback idle 98 -> 3 ms, crash-heavy tail
-     0.87 s of silence, churn head 46 -> 5 ms. Peaks that clipped are
-     now capped at -1 dB (rev +2.7 -> -1.1, churn +3.2 -> -1.0,
-     crash-heavy +0.3 -> -1.0). Levels rebalanced against the engine:
-     fallback idle matched to the reference RMS, splash -2.5 dB,
-     wind -6 dB (it measured 10 dB hotter than the forest loop at a
-     lower playback gain), river -3 dB, hit-light raised to RMS
-     -28.4 with its peak at the ceiling. The playback path itself
-     added no decode delay (all buffers decode once at init, one-shots
-     start(0) from memory); the churn gain smoothing was tightened
-     (0.16 -> 0.10 s water, 0.14 -> 0.08 s mud) so the loops answer
-     faster without retriggering transients.
-   - Surge pass (the "acelerones" at constant throttle, measured):
-     the playback path had no discrete steps (rate/filter/gain
-     already used setTargetAtTime) and car.rpm itself is smooth, but
-     two measured defects made the engine note pulse. (1) The idle
-     loop seam: the recording's combustion pulses run at 141 ms
-     (7.1 Hz) and the old 5.667 s loop is 40.2 pulse periods, so the
-     crossfade blended two uncorrelated pulse trains (correlation
-     0.091) and the pulse intervals crossing the wrap measured
-     [150, 240, 120] ms — one pulse dropped/merged every wrap, a
-     stumble every 5.7 s at idle rate and every ~3.9 s at full-load
-     rate. The engine loop now uses a phase-aligned length of
-     5.389 s (correlation 0.286; seam-crossing intervals a regular
-     [120, 120, 120] ms).
-   - Loop-seam pass 2 (autocorrelation re-measurement): the ReadeOnly
-     envelope's combustion cycle measures 140 ms (autocorrelation
-     peaks at 70/140 ms, corr 0.54/0.52). A fine search over start
-     offsets (1 ms steps) and cycle-multiple lengths found the best
-     head/continuation seam correlation this recording offers at
-     start 0.012 s, length 5.46 s = 39 cycles (corr 0.299, vs 0.286
-     for the old 5.389 cut). The qubodup idle was measured as the
-     alternative main loop and is LESS phase-coherent (best seam
-     corr <= 0.15, plus a silent dropout near 23.4 s), so it stays
-     as the fallback, unchanged. Just as important as the point:
-     the seam crossfade shrank from 0.40 s (~3 pulses, which smeared
-     into a thump under playbackRate) to 0.07 s (half a cycle) in
-     makePhaseLoop. Rendered-loop check with the same envelope-peak
-     measurement as before: seam-crossing pulse intervals are now
-     [155, 145] ms against a 140 ms median (was [105, 105] ms with
-     the 5.389 s / 0.40 s setup) — no dropped or doubled pulse at
-     the wrap, at idle rate or at the ~1.5x full-load rate. The fallback idle's wrap is ~37 s away and
-     its pulses don't correlate at any offset (best 0.06), so it
-     keeps the plain crossfade. (2) rpm/load wobble: the rpm target
-     follows driven-wheel speed and the audio `load` follows the raw
-     maximum wheel slip; both oscillate with the slip/grip cycle in
-     mud, and the old single 0.10 s smoothing passed that wobble
-     into pitch, gain and filter. updateAudio now low-passes rpm
-     (0.25 s) and load (0.35 s) on the audio side before driving the
-     three parameters. (The physics limiter only bites within
-     250 rpm of the redline and gear shifts dip torque for 0.15 s —
-     discrete events, not this constant-throttle pulsing; physics
-     untouched.)
-   - Double-rev pass (the "2 acelerones", measured per file): the
-     user's hypothesis was right about the rev one-shot. Envelope
-     measurement (100 ms RMS) of engine-rev-dodge-hq.mp3 (7.62 s):
-     quiet crank/idle head at ~-41 dB until 1.3 s, REV #1 peaking
-     -15 dB at 2.0 s, a valley back to ~-30 dB at 3.3 s, then REV #2
-     peaking -14 dB at 3.9 s — TWO full acceleration events inside
-     one file, so every hard launch (and the engine-start flourish)
-     played two revs back to back over the loop. Both idle loops
-     measured clean (flat -20/-21 dB, no swells). Fix: the file was
-     trimmed to REV #1 only (1.02-3.42 s of the original, 0.25 s
-     fade-out, peak -2.1 dB, RMS -19.9 dB) and re-embedded; its
-     envelope is now a single swell (-43 -> -14 dB at ~0.95 s ->
-     decay). The launch call's 1.15 s offset (which skipped the old
-     file's quiet head) went back to 0. Second, smaller contributor,
-     measured by replaying the gearbox logic in Node: at full
-     throttle the auto box upshifts at ~46 and ~71 km/h, and each
-     upshift drops the audio rpmX from ~0.74 to ~0.51 (rate
-     1.28x -> 1.13x) before it climbs again — two pitch restarts
-     inside one run-up. updateAudio now bridges upshifts: for
-     ~1.3 s after an upshift the rpm low-pass falls with a 1.5 s
-     time constant instead of 0.25 s, so the note glides down into
-     the next climb instead of restarting (verified by replaying
-     the shift logic at real physics/audio rates: the post-shift
-     sag shrinks from 0.11-0.20 to 0.04-0.11 of rpmX and its fall
-     rate from ~0.5 to ~0.12 rpmX/s). Physics untouched.
-   - Mud-traverse pass: the squelch loop's old law needed wheel
-     slip > 0.22 under throttle, so rolling THROUGH mud with grip
-     (the common case when just passing through) was silent. The
-     gain is now a continuous sum with no gates: a rolling term
-     (ground speed x sinkage — displaced mud squelches even with
-     no wheelspin) plus the churn term (slip under throttle,
-     swelling when stuck), smoothed at 0.22 s both ways so it
-     swells and fades instead of switching.
-   - Deformation pass (this review): the traverse law still keyed
-     on the MAX sink and MAX slip across wheels, so it could not
-     tell deforming mud from merely sitting in it, and one wheel
-     on a muddy edge sounded like four hub-deep. The gain now
-     follows the REAL deformation under EACH wheel, summed over
-     the four (total displaced mud): per wheel, (a) the positive
-     rate of change of w.sink — the max of the Bekker sinkage and
-     the carved rut depth, i.e. how fast the ground under that
-     tyre is actually giving way right now, audio-side
-     differentiated and smoothed at 0.15 s; (b) fresh press:
-     sinkS ahead of the existing rut while moving = the tyre
-     ploughing virgin soil; (c) dig under slip (w.dig x slip):
-     wheelspin excavating. Plus the rolling term (speed x sink)
-     and the slip churn term, both now per-wheel too. No gates:
-     the only zero is no mud contact. Law measured by replaying
-     the exact formulas at 60 Hz: parked settled in deep mud 0;
-     sinking in on entry peaks 0.17 with NO throttle or slip and
-     fades to 0 once settled; traversing shallow mud with grip
-     0.14 on fresh soil vs 0.05 in its own carved rut; deep mud
-     fresh 0.24 vs own rut 0.16; one wheel on a muddy edge 0.04;
-     wheelspin on the spot (shallow) 0.29; stuck digging at full
-     slip hits the 0.50 cap. Playback rate also rises slightly
-     with the deformation aggregate, so active digging sounds
-     busier than steady rolling.
-   - Tyre rolling pass (this review): until now the ONLY rolling
-     sounds were the mud squelch and the water churn — tyres were
-     silent on grass, sand, dirt, asphalt and gravel. No new audio
-     files: Freesound downloads need an account login and the
-     royalty-free packs found forbid redistributing the raw files,
-     so the rolling bed is REAL noise synthesized in code (a 4 s
-     pink-ish noise buffer generated once at init, crossfaded
-     seamless — zero fetch, zero extra bytes) and
-     shaped per surface by three voices:
-       roll  = noise -> lowpass -> gain. Carries the body of the
-               sound; the cutoff IS the surface character (asphalt
-               980 Hz hum, dirt 640, grass 430 soft swish, sand
-               500 muffled, mud family 270-330 dull undertone kept
-               deliberately low so it never doubles the squelch
-               loop, riverbed 580 wet gravel).
-       grit  = detuned noise -> bandpass (1.5-3 kHz) -> gain with
-               a 13+29 Hz LFO flutter on top, i.e. crackle. Gravel
-               dominates (0.36), then riverbed (0.20), sand (0.15),
-               dirt (0.09); grass/asphalt ~0.
-       squeal= noise -> narrow bandpass (~1 kHz, Q 9) -> gain,
-               driven by VD's rho + slip angle on hard surfaces
-               only (asphalt/dirt share), so a slide sings there
-               and stays silent on grass/gravel/mud.
-     Mixing is PER WHEEL: each contacting wheel votes for its own
-     zone (w.terrain.zone) with weight = load (w.load / static
-     load, clamped 1.5) x (1 - 0.75 x submersion, wading is the
-     churn loop's job). Profile params are the weight-averaged
-     mix, and the zone weights themselves are low-passed in JS
-     (tau 0.15 s) while every gain/filter uses setTargetAtTime
-     (0.12 s), so crossing a surface boundary crossfades over
-     ~0.3 s with no cut, click or switch — two wheels can be on
-     asphalt and two on grass and the mix is literally halfway.
-     Gain law (measured by replaying the exact formulas in Node,
-     full load, avgW = 1): speed factor sg = sstep(0.35,1.6,hv) x
-     (hv/13)^0.75 with hv = ground speed; roll gain = 0.9 x
-     profile x sg x avgW; the grit NODE base is the mixed grit x
-     sg x avgW x 0.8, with the LFO depth (x 0.45, pre-0.8) fluttering
-     it up and down on top — the crackle. At 30 km/h (node bases):
-     asphalt roll 0.110 / grit 0.009, dirt 0.135 / 0.051, grass
-     0.077 / 0.002, gravel 0.116 / 0.206 (fluttering roughly
-     0.09-0.32), sand 0.129 / 0.086, riverbed 0.103 / 0.114, mud
-     undertone 0.042 (squelch loop separately reaches 0.50). At
-     10 km/h roughly x0.44, at 60 km/h roll caps at profile x 0.9
-     (asphalt 0.153, gravel grit base 0.288). Parked or airborne:
-     exactly 0. One wheel alone on gravel at 30 km/h: grit base
-     0.051 (avgW 0.25) — loudness follows how much tyre is
-     actually on the surface. Filter
-     frequency also rises with speed (x0.82 at rest to x1.27 at
-     16 m/s) and sinks darken it (x(1-0.22 x sinkN)). All three
-     voices route through masterGain, so the mute silences them.
-   - Rev replacement (user asked the start rev OUT entirely): the
-     Dodge one-shot (canucklovingbrit) is gone — file and embed
-     removed. Its place: ONE soft blip from chlund's CC0 recording
-     of a Citroën Jumpy 2.0 HDI diesel (Freesound #500193, a van/
-     SUV-class diesel, much closer to this vehicle than a Dodge
-     truck). The full recording measures: start at 1.0 s, idle
-     ~-25 dB, TWO rev blips (peaks -18.5 dB at 11.0 s and -17.0 dB
-     at 11.9 s), stop at 16.4 s — so only the FIRST blip was taken
-     (10.45-11.60 s of the preview), mastered +4 dB with a -1 dB
-     limiter. The embedded file's own envelope (50 ms RMS) is a
-     single swell: -21.6 -> -11.6 dB at 0.60 s -> decay to -39 dB,
-     peak -1.1 dB, 1.15 s, 19.7 KB. Playback gains lowered too
-     (start flourish 0.30 -> 0.22, hard launch 0.42 -> 0.30): it
-     reads as a gentle diesel blip under the idle loop, not a
-     shout. Credited in the panel as «rev diésel — chlund».
-   - Slip audibility pass (user: "the slipping-mud SFX are not
-     there, I can't hear them"): the wiring was intact (embed
-     byte-identical to disk, decode + loop + gain all live), the
-     sound was simply BURIED, by measurement: (1) the squelch
-     sample itself is sparse transients over a near-silent bed —
-     peak -1.0 dB but RMS -32.7 dB, ~12 dB under the engine
-     reference (-20.4 dB); (2) the old law squared the slip term
-     and capped at 0.50, so a hard dig reached ~0.34; (3) through
-     the 650 Hz lowpass the result sat ~16 dB below the engine at
-     full throttle — masked exactly while wheelspinning. Fixes:
-     the sample was re-mastered with an upward power-curve
-     compression (|x|^0.55, peak -1 dB) that lifts the bed without
-     touching its character: RMS -32.7 -> -22.2 dB (+10.5 dB),
-     re-embedded; the lowpass opened 650 -> 800 Hz; the slip term
-     is now LINEAR in slip (churnI = (s-0.06)/0.90) with stronger
-     weights, and the law is mg = clamp(0.16*rollA + 0.20*defA +
-     0.52*slipA*(0.65+0.35*stuck), 0, 0.60). Measured by replaying
-     the exact formulas: parked 0; traversing shallow mud with
-     grip ~0.15; two wheels slipping (rear axle, sinkN 0.6) 0.24;
-     stuck, four wheels at full slip digging (slipA 0.9, defA
-     0.5) 0.57. At 0.57 the remastered sample plays at ~-27 dBFS
-     against the full-load engine bed at ~-31 dBFS — the squelch
-     now sits ON TOP of the engine while digging instead of 16 dB
-     under it. Rolling/deformation terms unchanged in spirit, so
-     traversing still sounds softer than digging.
-   - Time-scale pass (esta ronda): el sonido sigue la escala de
-     tiempo del juego. updateAudio persigue timeScale() con un
-     paso bajo de ~0,16 s en audioRateScale y TODOS los loops
-     continuos multiplican su playbackRate por ese factor —
-     motor (con su lowpass oscureciéndose un poco al bajar),
-     churn de agua, squelch de barro, rodadura de rocas y las
-     tres voces de neumático con sus LFO de crujido — y auOneShot
-     lo aplica a cada disparo (impactos, rocas, rev, salpicadura,
-     motor muriendo). En cámara lenta (0,50× / 0,25×) todo suena
-     más lento y grave; al volver a 1× regresa suave a lo normal,
-     sin cortes ni saltos de tono. El ambiente (bosque/viento/
-     río) NO se escala: es el entorno, no el vehículo.
-   - DVR pass (esta ronda, pedido del usuario): el sonido sigue
-     también a la GRABADORA (15-time, timeAudioRate):
-       · PAUSA = SILENCIO TOTAL: una compuerta (timeGate, en
-         serie tras masterGain) se cierra a 0 y auOneShot se
-         suprime — pausado todo, no se escucha nada, ni loops ni
-         disparos ni ambiente; los loops siguen corriendo mudos
-         debajo, así al reanudar el sonido vuelve al instante.
-       · REBOBINAR = SONIDO A LA INVERSA: playbackRate negativo
-         no es portable (Chrome/Safari no lo reproducen en
-         fuentes de buffer), así que cada loop continuo principal
-         (motor, churn de agua, squelch, rodadura de rocas) tiene
-         una SEGUNDA fuente con el buffer INVERTIDO (reverseBuffer,
-         copia canal a canal al inicializar) y updateAudio funde
-         entre la voz normal y la invertida (revMix) según el
-         signo de la tasa, con la magnitud = velocidad del
-         recorrido (la misma rampa 0,30×→6× de scrubRate).
-       · AVANZAR = MÁS VELOZ: la magnitud de la tasa multiplica
-         los playbackRate como la cámara lenta pero hacia arriba
-         (hasta 6×): avanzar rápido suena rápido.
-       · El ambiente se funde a 0 durante el recorrido (es el
-         entorno en vivo, no la grabación) y vuelve en vivo.
-     Y el ARRANQUE del audio se corrigió en la raíz: initAudio se
-     disparaba con un listener de pointerdown en fase de BURBUJA
-     sobre window, pero TODOS los controles de manejo (pedales,
-     direccionales, freno de mano — bindTouch — y los botones de
-     acción — bindTapBtn/bindHoldBtn) hacen stopPropagation()
-     sobre su pointerdown, así que el gesto de manejar nunca
-     llegaba al listener: el juego arrancaba mudo y el sonido
-     solo nacía con un toque que sí burbujeaba (un clic de panel
-     o de los controles de tiempo, típicamente). Ahora el
-     listener va en fase de CAPTURA: corre en window antes de
-     bajar al objetivo, inmune a cualquier stopPropagation, y el
-     primer gesto — pedal, botón o lo que sea — arranca el audio.
-   - Pase de raíz DVR-2 (el usuario: «sigue sin funcionar» tras
-     el pase anterior; las tres fallas se reproducen en el grafo
-     real, no en la simulación de fórmulas):
-       (1) ARRANQUE: el desbloqueo solo escuchaba pointerdown /
-           touchstart / keydown. Pero bindTouch (pedales,
-           direccionales, freno de mano, subir/bajar noclip) hace
-           preventDefault() sobre su pointerdown, así que esos
-           gestos NUNCA producen click ni touchend; el Menú
-           (onclick, sin preventDefault) y el botón de pausa de la
-           órbita (bindTapBtn, sin preventDefault) SÍ. En el
-           WebView del teléfono el desbloqueo efectivo del
-           AudioContext llega con click/touchend, no con el
-           pointerdown en captura — por eso el sonido «recién se
-           escucha cuando abro el menú»: era el único gesto cuyo
-           click llegaba. Corrección: auGesture escucha TODOS los
-           eventos de activación (pointerdown, pointerup,
-           touchstart, touchend, click, keydown) en captura, y
-           updateAudio reintenta resume() con la activación
-           persistente (sticky) del documento: tras CUALQUIER
-           interacción real, el sonido arranca a más tardar en el
-           siguiente cuadro, venga el gesto de donde venga.
-       (2) PAUSA: la lógica de silencio vivía DESPUÉS del
-           «if(!audioReady||!engSrc)return» de updateAudio: con el
-           motor aún sin decodificar (o fallado), la compuerta ni
-           se aplicaba y el ambiente — que arranca por su cuenta —
-           seguía sonando en pausa. Y la compuerta era solo una
-           ganancia más. Corrección: el modo de tiempo, la
-           compuerta y el nuevo enforcement se calculan ANTES de
-           ese return, y en pausa updateAudio SUSPENDE el
-           AudioContext entero (audioCtx.suspend()): el contexto
-           deja de renderizar y NINGÚN nodo puede sonar, esté
-           cableado como esté — verificado en el grafo: hay una
-           sola conexión a destination (timeGate) y las 10
-           conexiones de fuentes van a masterGain, así que la
-           suspensión es una garantía estructural, no una cadena
-           de ganancias bien portada. Al salir de la pausa se
-           reanuda (resume) desde el mismo enforcement.
-       (3) RECORRIDO INAUDIBLE: la tasa de audio heredaba la
-           rampa VISUAL de precisión (arranca en 0,30×) y encima
-           un paso bajo propio de 0,16 s: en los mantenimientos
-           cortos reales (1–2 s) el sonido se ALENTABA en las dos
-           direcciones — avanzar sonaba más lento, no más rápido —
-           y las voces de NEUMÁTICO (ruido generado, no reversible
-           y a menudo lo más fuerte del mix) seguían sonando hacia
-           adelante a esa tasa, tapando a las voces invertidas.
-           Corrección: en recorrido la magnitud de audio es
-           max(1, |tasa|) aplicada SIN paso bajo extra (la rampa
-           ya es continua) y capada a 3× (a 6× el loop de 5,46 s
-           se vuelve un zumbido de 40 Hz, no un motor más veloz);
-           la dirección se oye desde el primer cuadro (invertido
-           a ≥1× al rebobinar, hacia adelante a ≥1× al avanzar) y
-           las voces de neumático se callan durante el recorrido
-           para no contradecirla — el sonido del viaje en el
-           tiempo lo llevan las cuatro voces reversibles (motor,
-           churn, squelch, rodadura de rocas).
-   - Pase GENERAL DVR-3 (el usuario: «que el motor de sonido,
-     durante el rebobinado o avance aplique a TODA la simulación;
-     no escucho el reversing ni el forward de los choques y
-     demás; que sea algo general»): el pase DVR anterior solo
-     transformaba los LOOPS principales — los disparos (choques,
-     impactos, rocas, salpicaduras, rev, motor muriendo) se
-     SUPRIMÍAN fuera del vivo, y durante el recorrido la física
-     no corre, así que ningún disparo nuevo nace: por eso no se
-     oía ningún choque ni al revés ni acelerado. Ahora el
-     mecanismo es UNO SOLO y general, en dos piezas:
-       (1) EMISOR ÚNICO auEmit(buf, g, rate, off, signo, mag):
-           TODO one-shot del juego sale por ahí. Hacia adelante
-           multiplica la tasa por la magnitud vigente; a la
-           inversa reproduce el buffer INVERTIDO (auRevBuf, caché
-           por buffer: cualquier muestra presente o futura se
-           puede dar vuelta sin código nuevo). En vivo, auOneShot
-           lo llama con la escala de cámara lenta de siempre.
-       (2) BITÁCORA DE EVENTOS: en vivo, cada disparo queda
-           registrado con su instante de simulación (auLogEvent);
-           la grabadora (15-time, dvrScrub) despacha los eventos
-           que el cursor CRUZA en cada cuadro — auScrubEvents —
-           por el mismo auEmit: rebobinando suenan a la inversa
-           (en orden inverso: lo último que pasó, primero) y
-           avanzando suenan más veloces, con la misma ley de
-           magnitud que los loops (max(1,|tasa|), cap 3×). La
-           bitácora se poda con la ventana de 90 s, se trunca en
-           la bifurcación de play y se limpia con la historia.
-           El «motor muriendo» (playEngineDying) se factorizó a
-           auDyingSound(signo, mag, escalaDuración) y su evento
-           viaja en la bitácora como los demás.
-       (3) LOOPS: el fundido direccional (auApplyDirMix) ya no
-           nombra cuatro loops: itera el REGISTRO auDirVoices,
-           donde se anota todo loop continuo al nacer — motor,
-           churn, squelch, rodadura de rocas y AHORA TAMBIÉN el
-           ambiente (bosque/viento/río ganan voz invertida vía
-           auLoop y dejan de fundirse a 0 en el recorrido: son
-           audio de la simulación y siguen la ley normal, con la
-           dirección fundida por revMix). Las voces de NEUMÁTICO
-           dejan de callarse durante el recorrido: son ruido
-           generado — estadísticamente idéntico al revés, sin
-           dirección que invertir — y siguen la ley general de
-           tasa y mezcla con el estado restaurado, como todo.
-     Ningún efecto futuro queda fuera: un disparo nuevo pasa por
-     auOneShot (emisor + bitácora) y un loop nuevo se registra en
-     auDirVoices; el viaje en el tiempo los transforma a todos
-     sin tocar su código.
-   - Pase de COHERENCIA TEMPORAL (esta ronda; el usuario: «entre
-     backward y forwards, luego algunos sonidos dejan de
-     funcionar»): la causa no estaba en el grafo de audio sino en
-     los ENFRIAMIENTOS de los disparos, que viven FUERA de este
-     módulo y se miden en simTime — lastHit (06-damage, compartida
-     con el raspado de pared de 03-terrain), car._lastSlam y
-     car._lastLandSnd (11-physics), y por cuerpo o.lastThud,
-     o.lastCar y rock._sndT (06-damage). NINGUNO forma parte de la
-     foto de la grabadora (fr.car / fr.bodies no los capturan) ni
-     se reinicia al bifurcar: al rebobinar N segundos y reanudar
-     EN VIVO desde el pasado (play o pedales), simTime volvía a
-     correr N segundos antes pero las marcas quedaban con sus
-     valores de la línea descartada — EN EL FUTURO de la línea
-     vigente — y cada compuerta calculaba un transcurrido
-     NEGATIVO: cerrada hasta que el tiempo de simulación volvía a
-     alcanzar la marca vieja. Resultado medido en el código: hasta
-     ~30 s de manejo (la profundidad del retroceso) sin sonidos de
-     choque, de roca ni de aterrizaje, mientras los loops por
-     cuadro (motor, churn, barro, neumáticos) seguían sonando —
-     «algunos sonidos dejan de funcionar», exactamente. La
-     consolidación es UN invariante con UN solo punto de
-     enforcement, auFixTimelineStamps al principio de updateAudio
-     (antes del retorno de pausa y del corte por audioReady, junto
-     al enforcement de modo del pase DVR-2): ninguna marca de
-     enfriamiento puede vivir en el futuro de la línea temporal
-     vigente — si simTime retrocedió desde el cuadro anterior
-     (recorrido o primer cuadro tras bifurcar), toda marca que
-     quede por delante de simTime vuelve a −9, el centinela de
-     «nunca» que ya usan todas las compuertas. Los módulos de
-     física y daño no se tocan: sus compuertas siguen igual en
-     vivo continuo, y el invariante las sana en cualquier salto
-     temporal, presente o futuro.
-   - Pase SONIDO REAL F1 (esta ronda; el usuario: «busca sonidos
-     reales en internet para el motor de la F1»): la voz del
-     Fórmula 1 deja de ser la síntesis de makeF1EngineBuffer y
-     pasa a ser una GRABACIÓN REAL de un motor de F1: «F1 BR 06
-     Engine Starts» de rfhache (Freesound #44771, CC BY 4.0 —
-     crédito en el panel Controles), un V8 2,4 de la parrilla de
-     Brasil 2006. De esa grabación se tomó el tramo de régimen
-     CONSTANTE (medido por FFT/autocorrelación: cigüeñal clavado
-     en 123,67 Hz = 7 420 rpm reales, pulso de escape a
-     494,7 Hz, RMS estable 0,078-0,098 durante ~3,5 s) y se
-     construyó fuera de línea un bucle SIN COSTURA de 300 ciclos
-     de cigüeñal (2,426 s): búsqueda de fase como la del diésel
-     (mejor correlación de costura 0,777, contra 0,299 del
-     ralentí diésel; el período del pulso cruzando la costura se
-     mantiene en 1,88-2,04 ms sin pulso perdido ni duplicado),
-     crossfade de 1 ciclo y masterización suave a RMS 0,097 (el
-     nivel del ralentí diésel de referencia). El archivo vive en
-     assets/audio/engine-f1-rfhache.ogg (56 KB, Vorbis: la
-     decodificación conserva la longitud EXACTA de 106 979
-     muestras, así que el bucle no gana el relleno que un MP3
-     metería en la costura) y carga por auDecode/fetch como todo
-     el audio: cero fetch externo en runtime. La ley de tasa
-     mapea el régimen del juego al de la grabación: rate
-     0,62 + rpmX·1,20 (+ carga) — en ralentí suena a ~4 600 rpm
-     reales y en el corte (rpmX 1) a 1,82× = ~13 500 rpm, el
-     corte exacto del spec; todo lo demás se conserva tal cual:
-     la tasa sigue a la escala de tiempo (ts), la voz INVERTIDA
-     registrada en auDirVoices suena al rebobinar, ahogado o
-     muerto se desploma (engOff) y auDyingSound muere con ESTE
-     buffer (1,15× → 0,22×, filtro desde 3,0 kHz), y el blip
-     diésel de arranque/largada sigue sin sonar con el F1. Si el
-     archivo fallara al decodificar, la síntesis anterior queda
-     como respaldo automático (startF1Engine(null), con su ley
-     de tasa propia 0,50 → 3,0 sobre su buffer a 4 500 rpm).
-   Starts only after the first user gesture (mobile autoplay policy).
-   The panel's mute button silences the master gain. */
-let audioCtx=null, masterGain=null, audioReady=false, audioMuted=false;
-let engSrc=null, engGain=null, engFilter=null;
-let engIdleBuf=null; // el buffer del ralentí, guardado para el sonido de motor muriendo (playEngineDying)
+/* Las grabaciones se cargan desde assets/audio, con créditos en README.md.
+   10-engine-audio mezcla las capas de cada vehículo con el régimen y la carga.
+   Este mezclador controla el ambiente, los neumáticos, el agua, el barro y
+   los impactos. La grabadora conserva los eventos y funde las voces hacia
+   sus buffers invertidos durante el rebobinado. La pausa suspende el contexto
+   y el botón Sonido controla la ganancia maestra. */
+let audioCtx=null, masterGain=null, audioMuted=false;
 /* Rocas con sonido (esta ronda): dos one-shots CC0 de Freesound
    incrustados como todo el audio — golpe liviano «rock hit»
    (Link-Boy #414853) y golpe pesado de roca/ladrillo (InMotionAudio
@@ -508,15 +45,13 @@ let engIdleBuf=null; // el buffer del ralentí, guardado para el sonido de motor
 let rockHitLightBuf=null, rockHitHeavyBuf=null;
 let rockRollGain=null, rockRollFilter=null, rockRollSrc=null;
 let ambWindGain=null, ambRiverGain=null;
-let splashBuf=null, revBuf=null;
-let hitLightBuf=null, hitMedBuf=null, crashHeavyBuf=null, crashMetalBuf=null;
+let splashBuf=null;
+let hitLightBuf=null, woodTap=null, crashExteriorBuf=null, crashInteriorBuf=null, crashMetalBuf=null;
 let churnGain=null, churnSrc=null;
 let mudBuf=null, mudChurnGain=null, mudChurnSrc=null;
-let splashCooldown=0, revCooldown=0, prevThrottle=0, prevAnyWater=false, audioT=0;
-let engStarted=false, startRevPlayed=false;
-let smRpmX=-1, smLoad=0; // audio-side low-passed rpm/load (surge fix, see header)
+let splashCooldown=0, prevAnyWater=false, audioT=0;
 let audioRateScale=1; // factor de velocidad de reproducción suavizado que sigue a timeScale() (cámara lenta); lo aplica updateAudio a cada loop y auOneShot a cada disparo
-let smGear=1, shiftBridge=0; // upshift bridge timer (double-rev pass, see header)
+let smGear=1;
 /* Tiempo DVR y audio (esta ronda, ver la nota «DVR pass» de la
    cabecera): compuerta de silencio total en pausa, voces
    INVERTIDAS para el rebobinado y tasa firmada del recorrido. */
@@ -526,25 +61,7 @@ let auSuspendedByPause=false; // el contexto está suspendido POR la pausa de la
 let auTimeMode='live'; // modo de tiempo vigente para el audio: live | paused | rewind | forward (lo actualiza updateAudio; auOneShot lo respeta)
 let auPrevSimTime=-1; // simTime del cuadro anterior: detecta los saltos hacia atrás para el enforcement de coherencia temporal (auFixTimelineStamps)
 let revMix=0; // fundido direccional suavizado: 0 = voces normales, 1 = voces invertidas (rebobinado)
-let engRevSrc=null, engFwdGain=null, engRevGain=null; // motor: fuente invertida y ganancias direccionales
-/* Voz de motor del FÓRMULA 1: el F1 no suena con el ralentí
-   diésel de los otros coches — tiene su PROPIA voz, una
-   GRABACIÓN REAL de un V8 de F1 (rfhache, Freesound #44771,
-   CC BY 4.0; ver la nota «SONIDO REAL F1» de la cabecera):
-   engine-f1-rfhache.ogg, un bucle sin costura construido sobre
-   el tramo de régimen constante de la grabación (7 420 rpm
-   reales), cargado por auDecode como todo el audio. Cableada
-   como todas: fuente normal + INVERTIDA registradas en
-   auDirVoices (rebobinado la funde como a cualquier loop),
-   filtro y ganancia propios, y de ahí a masterGain → timeGate,
-   con la misma ley de tiempo (ts). La maneja updateAudio SOLO
-   con el F1 elegido; con cualquier otro coche su ganancia queda
-   en 0 y manda el diésel de siempre. El blip de arranque/
-   largada diésel y el «motor muriendo» también son por
-   vehículo: el F1 muere desplomando SU buffer. f1Real marca si
-   manda la grabación (true) o la síntesis de respaldo
-   (makeF1EngineBuffer, solo si el archivo no decodifica). */
-let f1EngBuf=null, f1Src=null, f1RevSrc=null, f1Filter=null, f1Gain=null, f1FwdGain=null, f1RevGain=null, f1Real=false;
+// La voz de carrera se mezcla en 10-race-audio.
 let churnRevSrc=null, churnFwdGain=null, churnRevGain=null; // churn de agua: idem
 let mudRevSrc=null, mudFwdGain=null, mudRevGain=null; // squelch de barro: idem
 let rockRevSrc=null, rockFwdGain=null, rockRevGain=null; // rodadura de rocas: idem
@@ -578,19 +95,10 @@ const TYRE_PROFILES={
 };
 const tyreZoneSm={}; for(const k in TYRE_PROFILES)tyreZoneSm[k]=0; // JS-side low-passed zone weights: the crossfade
 let tyreSinkSm=0; // low-passed weighted sinkage (darkens the roll filter on soft ground)
-// Banco de grabaciones: claves compartidas por la ficha, la caché y los eventos.
-const recordedSfx={}; // Respaldo incrustado retirado en la fusión 9.5.11: contenía la grabación #44771 (Freesound, con voces, rechazada por Guille). auDecode cae a embedBytes (archivo real).
-function recordedBytes(path){
-  const encoded=recordedSfx[path];if(!encoded)return embedBytes(path);
-  const binary=atob(encoded),bytes=new Uint8Array(binary.length);
-  for(let i=0;i<bytes.length;i++)bytes[i]=binary.charCodeAt(i);
-  return bytes;
-}
-function auDecode(path){
-  return Promise.resolve().then(()=>recordedBytes(path)).then(u8=>{
-    if(!u8)throw new Error('audio no disponible: '+path);
-    return audioCtx.decodeAudioData(u8.buffer.slice(0));
-  });
+async function auDecode(path){
+  const bytes=await embedBytes(path);
+  if(!bytes)throw new Error('audio no disponible: '+path);
+  return audioCtx.decodeAudioData(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
 }
 /* Make a buffer loop seamlessly: drop the last `fade` seconds and
    blend them into the head, so the last sample of the loop flows
@@ -612,33 +120,6 @@ function makeLoopSeamless(buf,loopSec){
   }
   return out;
 }
-/* Phase-aligned engine loop: take the segment [startSec, +loopSec)
-   (loopSec = an integer number of combustion cycles, startSec = the
-   offset whose continuation best matches the head — both measured by
-   autocorrelation / seam correlation, see the header note) and blend
-   ONLY the first fadeSec with the recording's own continuation past
-   the loop end. A half-cycle fade keeps the blend from smearing
-   several pulses into the periodic thump the old 0.40 s crossfade
-   produced when playbackRate rose under acceleration. */
-function makePhaseLoop(buf,startSec,loopSec,fadeSec){
-  const sr=buf.sampleRate;
-  const start=Math.floor(sr*startSec), len=Math.floor(sr*loopSec), fade=Math.min(Math.floor(sr*fadeSec),Math.floor(len/4));
-  if(start<0||start+len+fade>buf.length||fade<256)return makeLoopSeamless(buf,loopSec);
-  const out=audioCtx.createBuffer(buf.numberOfChannels,len,sr);
-  for(let ch=0;ch<buf.numberOfChannels;ch++){
-    const d=buf.getChannelData(ch), o=out.getChannelData(ch);
-    o.set(d.subarray(start,start+len));
-    for(let i=0;i<fade;i++){ const t=i/fade; o[i]=d[start+i]*t+d[start+len+i]*(1-t); }
-  }
-  return out;
-}
-/* Copia INVERTIDA de un buffer (canal a canal, muestra a
-   muestra): la voz «hacia atrás» de los loops continuos para el
-   rebobinado de la grabadora. playbackRate negativo no es
-   portable entre navegadores, así que la inversa se logra con
-   el buffer dado vuelta reproducido a tasa positiva — suena
-   exactamente a la grabación sonando al revés. Se crea una sola
-   vez al arrancar cada loop (buffers de segundos, coste menor). */
 function reverseBuffer(buf){
   const out=audioCtx.createBuffer(buf.numberOfChannels,buf.length,buf.sampleRate);
   for(let ch=0;ch<buf.numberOfChannels;ch++){
@@ -779,34 +260,10 @@ function startChurn(buf){
    one crash cannot retrigger per physics substep. Volume follows
    the impact speed inside each tier; the rate jitters slightly so
    repeated hits don't sound stamped from the same mould. */
-// Golpe seco de madera: una muestra corta reutilizable, también en el DVR.
-let woodTap=null;
 function playWoodContact(speed,mass){
-  if(!audioCtx||auTimeMode!=='live')return;
-  if(!woodTap){
-    const rate=audioCtx.sampleRate;
-    woodTap=audioCtx.createBuffer(1,Math.ceil(rate*.13),rate);
-    const a=woodTap.getChannelData(0);
-    for(let i=0;i<a.length;i++){
-      const t=i/rate;
-      a[i]=Math.min(1,t*1600)*Math.exp(-46*t)*(.60*Math.sin(2*Math.PI*184*t)+.25*Math.sin(2*Math.PI*471*t)+.15*(Math.random()*2-1));
-    }
-  }
   auOneShot(woodTap,clamp(speed*.045,.025,.45),clamp(1.05-Math.log1p(mass)*.045,.65,1));
 }
-// Resonancia de chapa cuando el paquete local carece de grabaciones.
-const impactFallbacks=new Map();
-function impactFallback(tier){
-  if(impactFallbacks.has(tier))return impactFallbacks.get(tier);
-  const sr=audioCtx.sampleRate,b=audioCtx.createBuffer(1,Math.ceil(sr*(.13+.09*tier)),sr),a=b.getChannelData(0);
-  for(let i=0;i<a.length;i++){const t=i/sr;a[i]=Math.min(1,t*1000)*Math.exp(-t*(32-7*tier))*(.52*Math.sin((900-220*tier)*t)+.3*(Math.random()*2-1));}
-  impactFallbacks.set(tier,b);return b;
-}
-// spec.audio.assets admite rutas a muestras cortas para impactLight,
- // impactHeavy, chassisBreak, gearUp y gearDown. auOneShot registra cada
- // emisión en el DVR. Una ruta fallida conserva el sonido de respaldo.
-// engineLaunch y engineOverrun son tomas breves de aceleración y retención.
-// Ejemplo: audio:{assets:{engineLaunch:"assets/audio/rally-launch.ogg"}}.
+// Muestras cortas opcionales por vehículo. auOneShot las conserva en el DVR.
 const eventBuffers=new Map();
 let loadedAudioProfile=null;
 function eventSample(key){
@@ -814,18 +271,19 @@ function eventSample(key){
   if(!eventBuffers.has(path)){eventBuffers.set(path,null);auDecode(path).then(b=>eventBuffers.set(path,b)).catch(()=>{});}
   return eventBuffers.get(path);
 }
-function playImpactSound(speed){
-  if(!audioCtx)return;
-  let buf, g;
-  if(speed<4.5){ buf=hitLightBuf; g=0.10+speed*0.05; }              // light tap: skillet hit (tm1000)
-  else if(speed<8){ buf=hitMedBuf; g=0.24+(speed-4.5)*0.07; }       // medium body hit: metal hit (newagesoup)
-  else { buf=crashHeavyBuf; g=0.40+Math.min(0.32,(speed-8)*0.04); } // heavy crash: layered car crash (squareal)
-  auOneShot(eventSample(speed<8?"impactLight":"impactHeavy")||buf||impactFallback(speed<4.5?0:speed<8?1:2),clamp(g*(spec.audio?.impact??1),0,0.78),0.94+Math.random()*0.12);
+function isCockpitView(){ return camMode===3&&!orbit.on&&!noclip.on; }
+function playImpactSound(speed,work=.5*vehicleMass()*speed*speed,distance=0){
+  if(!audioCtx||work<=0)return;
+  // La energía normal del contacto gobierna el volumen. La velocidad distingue roce de choque.
+  const severity=Math.max(sstep(2.5,10,speed),sstep(3500,45000,work));
+  const gain=(.09+.59*sstep(250,45000,work))*(spec.audio?.impact??1)/(1+distance*.16);
+  const light=eventSample('impactLight')||hitLightBuf;
+  const heavy=eventSample('impactHeavy')||(distance===0&&isCockpitView()?crashInteriorBuf||crashExteriorBuf:crashExteriorBuf||crashInteriorBuf);
+  if(light&&(!heavy||severity<.999))auOneShot(light,gain*Math.sqrt(heavy?1-severity:1),1.07-.15*severity);
+  if(heavy&&(!light||severity>.001))auOneShot(heavy,gain*Math.sqrt(light?severity:1),1.04-.12*severity);
 }
-/* A part torn off or a wheel lost gets the loud metal crash
-   (moxobna) on top of the impact tier that caused it. */
-function playMetalCrash(g){
-  const buf=eventSample("chassisBreak")||crashMetalBuf;if(buf&&audioCtx)auOneShot(buf,g||0.5,0.92+Math.random()*0.1);
+function playMetalCrash(g=.5){
+  auOneShot(eventSample('chassisBreak')||crashMetalBuf,Math.min(g,.38),.96);
 }
 /* Golpe de ROCA (one-shot CC0): lo llaman 06-damage con la
    velocidad de acercamiento real del contacto, la masa real de la
@@ -871,7 +329,7 @@ function startRockRoll(buf){
    apaga por la rama engOff de updateAudio. Sin archivo nuevo:
    es la misma grabación CC0 del motor, muriendo. */
 function playEngineDying(){
-  if(!audioCtx||(!engIdleBuf&&!f1EngBuf)||!masterGain)return;
+  if(!audioCtx||!masterGain)return;
   auDyingSound(1,audioRateScale,1); // en vivo: tasas por la escala vigente, duraciones reales — idéntico a como sonaba
   auLogEvent(null,0,0,0,true); // y el evento queda en la bitácora: al cruzarlo en el recorrido suena transformado, como todo disparo (pase DVR-3)
 }
@@ -882,25 +340,22 @@ function playEngineDying(){
    durK = 1/mag, así acelerado dura menos y rebobinado se
    desploma hacia atrás en el mismo tiempo de cinta). */
 function auDyingSound(sign,mag,durK){
-  if(!audioCtx||(!engIdleBuf&&!f1EngBuf)||!masterGain)return;
-  /* Cada coche muere con SU motor: el F1 desploma SU grabación
-     real (arranca a 1,15× su régimen grabado y cae a 0,22× con
-     el filtro abierto a 3,0 kHz; con el respaldo sintetizado,
-     2,3× → 0,4× y 2,6 kHz como antes); los demás, el ralentí
-     diésel de siempre. */
-  const f1=(!!f1Gain&&f1EngBuf)?f1EngBuf:null;
-  const buf=!!f1Gain?f1:engIdleBuf; if(!buf)return;
-  const f1Hi=f1Real?1.15:2.3, f1Lo=f1Real?0.22:0.4, f1Fc=f1Real?3000:2600;
+  if(!audioCtx||!masterGain)return;
+  const layer=engineAudio.closest(Math.max(1,car.rpm));
+  if(!layer)return;
+  const buf=layer.buffer;
+  const from=clamp(car.rpm/layer.config.rpm,.18,8);
+  const to=Math.max(.13,from*.28);
   const t=audioCtx.currentTime, dk=durK||1;
   const src=audioCtx.createBufferSource(); src.buffer=sign<0?auRevBuf(buf):buf; src.loop=true;
   const f=audioCtx.createBiquadFilter(); f.type='lowpass'; f.Q.value=0.5;
-  f.frequency.setValueAtTime(f1?f1Fc:520,t); f.frequency.exponentialRampToValueAtTime(90,t+1.4*dk);
+  f.frequency.setValueAtTime(spec.audio?.race?2900:1700,t); f.frequency.exponentialRampToValueAtTime(90,t+1.4*dk);
   const g=audioCtx.createGain();
   g.gain.setValueAtTime(0.20,t);
   g.gain.linearRampToValueAtTime(0.04,t+0.18*dk); g.gain.linearRampToValueAtTime(0.18,t+0.30*dk);
   g.gain.linearRampToValueAtTime(0.03,t+0.48*dk); g.gain.linearRampToValueAtTime(0.13,t+0.58*dk);
   g.gain.exponentialRampToValueAtTime(0.001,t+1.5*dk);
-  src.playbackRate.setValueAtTime((f1?f1Hi:0.95)*mag,t); src.playbackRate.exponentialRampToValueAtTime(Math.max(0.05,(f1?f1Lo:0.32)*mag),t+1.4*dk);
+  src.playbackRate.setValueAtTime(from*mag,t); src.playbackRate.exponentialRampToValueAtTime(Math.max(0.05,to*mag),t+1.4*dk);
   src.connect(f); f.connect(g); g.connect(masterGain);
   src.start(t); src.stop(t+1.6*dk);
 }
@@ -975,98 +430,6 @@ function startTyreLoops(){
   tyreSquealGain=audioCtx.createGain(); tyreSquealGain.gain.value=0;
   const qs=mk(0.83); tyreSrcSqueal=qs; qs.connect(tyreSquealFilter); tyreSquealFilter.connect(tyreSquealGain); tyreSquealGain.connect(masterGain); qs.start();
 }
-/* RESPALDO sintetizado del motor F1 (solo suena si la grabación
-   real engine-f1-rfhache.ogg no se puede decodificar): un V6
-   turbo de altas rpm sin ninguna grabación. Está «grabado» a
-   4 500 rpm — cigüeñal a
-   75 Hz y 3 encendidos por vuelta (pulso de escape a 225 Hz) — y
-   dura 2 s EXACTOS = 150 vueltas de cigüeñal, así que cada
-   componente es un armónico entero del cigüeñal y el loop no
-   tiene costura (misma idea que makePhaseLoop con las muestras,
-   pero por construcción). Timbre: pila de armónicos con la
-   familia del pulso (múltiplos de 3) reforzada — el zumbido
-   «sierra» de un F1 —, modulación de amplitud al ritmo del pulso
-   y una capa fina de ruido de escape cosida con el mismo
-   crossfade de makeRollNoiseBuffer. updateAudio lo acelera con
-   playbackRate según las rpm reales (corte a 13 500): a rate 3
-   el pulso llega a 675 Hz, el encendido real de un V6 a ese
-   régimen. Normalizado a pico 0,85 como el ruido de rodadura. */
-function makeF1EngineBuffer(){
-  const sr=audioCtx.sampleRate, len=Math.floor(sr*2), fade=Math.floor(sr*0.3);
-  const buf=audioCtx.createBuffer(1,len,sr), o=buf.getChannelData(0);
-  const FC=75; // cigüeñal a 4 500 rpm
-  const HARM=[[0.5,0.16],[1,0.30],[2,0.26],[3,0.52],[4,0.24],[5,0.20],[6,0.46],[7,0.16],[8,0.14],[9,0.40],[10,0.12],[11,0.10],[12,0.34],[13,0.09],[14,0.08],[15,0.27],[16,0.07],[18,0.21],[21,0.15],[24,0.11],[27,0.08],[30,0.05]];
-  const raw=new Float32Array(len+fade);
-  let b0=0;
-  for(let i=0;i<raw.length;i++){
-    const t=i/sr, ph=2*Math.PI*FC*t;
-    let v=0;
-    for(const [k,a] of HARM)v+=a*Math.sin(ph*k+k*0.35);
-    v*=0.85+0.15*Math.sin(ph*3); // respiración al ritmo del pulso de escape (225 Hz)
-    const w=Math.random()*2-1;
-    b0=0.86*b0+0.14*w; // ruido de escape, pasa-bajos de un polo
-    raw[i]=v+b0*0.55*(0.6+0.4*Math.sin(ph*3));
-  }
-  let peak=0;
-  for(let i=0;i<len;i++){ o[i]=raw[i]; if(Math.abs(o[i])>peak)peak=Math.abs(o[i]); }
-  for(let i=0;i<fade;i++){ const t=i/fade; o[i]=raw[i]*t+raw[len+i]*(1-t); } // costura del ruido (lo periódico ya empalma solo)
-  const g=peak>0.01?0.85/peak:1;
-  for(let i=0;i<len;i++)o[i]*=g;
-  return buf;
-}
-/* Arranca la voz F1 (muda): fuente normal + invertida por las
-   ganancias direccionales de siempre, filtro y ganancia propios
-   hacia masterGain. Se crea una sola vez, en initAudio, cuando
-   llega el decode de la grabación real (engine-f1-rfhache.ogg:
-   el buffer YA es el bucle sin costura de 300 ciclos, así que
-   las fuentes lo reproducen tal cual, sin makeLoopSeamless ni
-   makePhaseLoop en runtime). Con buf null (el archivo falló)
-   cae al respaldo sintetizado de siempre. f1EngBuf guarda el
-   buffer en curso: es el que auDyingSound desploma al morir. */
-let selectedEnginePath=null;
-const engineRecordings=new Map();
-function selectRecordedEngine(){
-  const path=spec.audio?.assets?.engineLoop||null;
-  if(path===selectedEnginePath)return;
-  selectedEnginePath=path;
-  if(f1Gain){
-    for(const src of [f1Src,f1RevSrc]){src.stop();src.disconnect();}
-    const i=auDirVoices.findIndex(v=>v.f===f1FwdGain);if(i>=0)auDirVoices.splice(i,1);
-    for(const n of [f1FwdGain,f1RevGain,f1Filter,f1Gain])n.disconnect();
-    f1Gain=f1EngBuf=null;
-  }
-  if(!path)return;
-  if(!engineRecordings.has(path))engineRecordings.set(path,auDecode(path).catch(()=>null));
-  engineRecordings.get(path).then(buf=>{if(selectedEnginePath!==path)return;if(buf)startF1Engine(buf);else startF1Engine(null);}); // si el archivo falla, voz sintetizada como en el vivo
-}
-function startF1Engine(buf){
-  if(f1Gain||!audioCtx)return;
-  f1Real=!!buf;
-  f1EngBuf=buf||makeF1EngineBuffer();
-  f1Filter=audioCtx.createBiquadFilter(); f1Filter.type='lowpass'; f1Filter.frequency.value=900; f1Filter.Q.value=0.7;
-  f1Gain=audioCtx.createGain(); f1Gain.gain.value=0;
-  f1Filter.connect(f1Gain); f1Gain.connect(masterGain);
-  f1FwdGain=audioCtx.createGain(); f1FwdGain.gain.value=1; f1FwdGain.connect(f1Filter);
-  f1RevGain=audioCtx.createGain(); f1RevGain.gain.value=0; f1RevGain.connect(f1Filter);
-  auDirVoices.push({f:f1FwdGain,r:f1RevGain}); // registro direccional general: al rebobinar suena al revés, como todo loop
-  f1Src=audioCtx.createBufferSource(); f1Src.buffer=f1EngBuf; f1Src.loop=true; f1Src.connect(f1FwdGain); f1Src.start();
-  f1RevSrc=audioCtx.createBufferSource(); f1RevSrc.buffer=reverseBuffer(f1EngBuf); f1RevSrc.loop=true; f1RevSrc.connect(f1RevGain); f1RevSrc.start();
-}
-function maybeStartRev(){
-  if(!!f1Gain){ startRevPlayed=true; return; } // el F1 no arranca con el blip diésel: su arranque es su propia voz subiendo
-  if(engStarted&&revBuf&&!startRevPlayed){ startRevPlayed=true; auOneShot(revBuf,0.22,1); }
-}
-// Respaldo periódico cuando la copia local carece de las grabaciones:
- // permite arrancar el mezclador y sus demás voces también sin red.
-function makeIdleFallback(){
-  const rate=audioCtx.sampleRate,buf=audioCtx.createBuffer(1,rate,rate);
-  const a=buf.getChannelData(0);
-  for(let i=0;i<a.length;i++){
-    const phase=2*Math.PI*i/rate*32;
-    a[i]=(.44*Math.sin(phase)+.22*Math.sin(2*phase)+.12*Math.sin(3*phase))*(.78+.22*Math.cos(phase/4));
-  }
-  return buf;
-}
 function initAudio(){
   if(audioCtx)return;
   try{
@@ -1079,45 +442,22 @@ function initAudio(){
        vive en masterGain): ambos se multiplican. */
     timeGate=audioCtx.createGain(); timeGate.gain.value=1;
     masterGain.connect(timeGate); timeGate.connect(audioCtx.destination);
-    engFilter=audioCtx.createBiquadFilter(); engFilter.type='lowpass'; engFilter.frequency.value=480; engFilter.Q.value=0.5;
-    engGain=audioCtx.createGain(); engGain.gain.value=0.0;
-    engFilter.connect(engGain); engGain.connect(masterGain);
-    const startEngine=(buf,phase)=>{
-      engIdleBuf=buf;
-      const loopBuf=phase?makePhaseLoop(buf,phase.start,phase.loop,phase.fade):makeLoopSeamless(buf,0);
-      /* Voz normal + voz INVERTIDA del MISMO loop cosido: el
-         rebobinado de la grabadora funde entre ambas (revMix en
-         updateAudio) y el motor suena literalmente al revés. */
-      engFwdGain=audioCtx.createGain(); engFwdGain.gain.value=1; engFwdGain.connect(engFilter);
-      engRevGain=audioCtx.createGain(); engRevGain.gain.value=0; engRevGain.connect(engFilter);
-      auDirVoices.push({f:engFwdGain,r:engRevGain}); // registro direccional general (pase DVR-3)
-      engSrc=audioCtx.createBufferSource();
-      engSrc.buffer=loopBuf;
-      engSrc.loop=true;
-      engSrc.connect(engFwdGain); engSrc.start();
-      engRevSrc=audioCtx.createBufferSource();
-      engRevSrc.buffer=reverseBuffer(loopBuf); engRevSrc.loop=true;
-      engRevSrc.connect(engRevGain); engRevSrc.start();
-      engStarted=true; audioReady=true; maybeStartRev();
-    };
-    auDecode('assets/audio/engine-idle-readeonly-hq.mp3').then(b=>startEngine(b,{start:0.012,loop:5.46,fade:0.07}))
-      .catch(()=>auDecode('assets/audio/engine-idle-qubodup-hq.mp3').then(b=>startEngine(b,null)).catch(()=>startEngine(makeIdleFallback(),null)));
-    auDecode('assets/audio/engine-rev-diesel-soft.mp3').then(b=>{ revBuf=b; maybeStartRev(); }).catch(()=>{});
     auDecode('assets/audio/mud-splash-hq.mp3').then(b=>{ splashBuf=b; startChurn(b); })
       .catch(()=>auDecode('assets/audio/mud-splash-lq.mp3').then(b=>{ splashBuf=b; startChurn(b); }).catch(()=>{}));
     auDecode('assets/audio/ambient-forest.ogg').then(b=>{ ambForestGain=auLoop(b,0.05); }).catch(()=>{});
     auDecode('assets/audio/ambient-wind.ogg').then(b=>{ ambWindGain=auLoop(b,0.03); }).catch(()=>{});
     auDecode('assets/audio/ambient-river.ogg').then(b=>{ ambRiverGain=auLoop(b,0.0); }).catch(()=>{});
-    auDecode('assets/audio/hit-light-skillet.mp3').then(b=>{ hitLightBuf=b; }).catch(()=>{});
-    auDecode('assets/audio/hit-medium-metal.mp3').then(b=>{ hitMedBuf=b; }).catch(()=>{});
-    auDecode('assets/audio/crash-heavy-car.mp3').then(b=>{ crashHeavyBuf=b; }).catch(()=>{});
-    auDecode('assets/audio/crash-metal-detach.mp3').then(b=>{ crashMetalBuf=b; }).catch(()=>{});
+    auDecode('assets/audio/recorded-car-tap.wav').then(b=>{ hitLightBuf=b; }).catch(()=>{});
+    auDecode('assets/audio/recorded-crash-exterior.wav').then(b=>{ crashExteriorBuf=b; }).catch(()=>{});
+    auDecode('assets/audio/recorded-crash-interior.wav').then(b=>{ crashInteriorBuf=b; }).catch(()=>{});
+    auDecode('assets/audio/recorded-metal-detach.wav').then(b=>{ crashMetalBuf=b; }).catch(()=>{});
+    auDecode('assets/audio/recorded-wood-tap.wav').then(b=>{ woodTap=b; }).catch(()=>{});
     auDecode('assets/audio/mud-churn-squelch.mp3').then(b=>{ mudBuf=b; startMudChurn(b); }).catch(()=>{});
     auDecode('assets/audio/rock-hit-light.mp3').then(b=>{ rockHitLightBuf=b; }).catch(()=>{});
     auDecode('assets/audio/rock-hit-heavy.mp3').then(b=>{ rockHitHeavyBuf=b; }).catch(()=>{});
     auDecode('assets/audio/rock-roll-loop.mp3').then(b=>{ startRockRoll(b); }).catch(()=>{});
     startTyreLoops(); // generated in code (see makeRollNoiseBuffer): no decode, no file
-    selectRecordedEngine();
+    engineAudio.select(spec.audio);
   }catch(e){}
 }
 /* Arranque del audio con el primer gesto — EN FASE DE CAPTURA
@@ -1168,7 +508,7 @@ function setAudioMuted(m){
   if(masterGain&&audioCtx)masterGain.gain.setTargetAtTime(audioMuted?0:0.9,audioCtx.currentTime,0.03);
   syncMuteBtn();
 }
-function toggleAudioMute(){ setAudioMuted(!audioMuted); }
+function toggleAudioMute(){ setAudioMuted(!audioMuted);storePreference('muted',audioMuted); }
 if(btnMuteEl)btnMuteEl.onclick=()=>toggleAudioMute();
 syncMuteBtn();
 /* Fundido direccional GENERAL (pase DVR-3): reparte revMix
@@ -1225,7 +565,7 @@ function auFixTimelineStamps(){
 /* Per-frame audio update, called from the main loop (09-main). */
 function updateAudio(dt){
   if(!audioCtx)return;
-  selectRecordedEngine();
+  engineAudio.select(spec.audio);
   const t=audioCtx.currentTime;
   /* MODO DE TIEMPO (grabadora, 15-time): la tasa firmada manda
      sobre todo lo demás —
@@ -1258,11 +598,10 @@ function updateAudio(dt){
     if(audioCtx.state==='running'){ audioCtx.suspend(); auSuspendedByPause=true; } // silencio estructural: el contexto no renderiza, nada suena
     revMix+=(0-revMix)*(1-Math.exp(-Math.max(dt,0.001)/0.08)); // al reanudar, nada de parpadeo de la voz invertida
     auApplyDirMix(t);
-    prevAnyWater=!!car._anyWater; prevThrottle=input.throttle; // bordes sincronizados con el fotograma congelado: sin chapoteo ni rev fantasma al despausar
+    prevAnyWater=!!car._anyWater; // evita un chapoteo fantasma al despausar
     return;
   }
   if(audioCtx.state!=='running'&&(auSuspendedByPause||auUserGestured)){ audioCtx.resume(); auSuspendedByPause=false; }
-  if(!audioReady||!engSrc)return;
   const scrubbing=auTimeMode==='rewind'||auTimeMode==='forward';
   audioT+=dt;
   /* El SONIDO sigue la escala de tiempo: en vivo el factor
@@ -1295,8 +634,6 @@ function updateAudio(dt){
   revMix+=((auTimeMode==='rewind'?1:0)-revMix)*(1-Math.exp(-Math.max(dt,0.001)/0.05)); // fundido rápido (0,05 s): la dirección se oye desde el primer cuadro del recorrido, no medio segundo después
   auApplyDirMix(t);
   splashCooldown=Math.max(0,splashCooldown-dt);
-  revCooldown=Math.max(0,revCooldown-dt);
-  const rpmX=clamp((car.rpm-750)/Math.max(1,spec.redline-750),0,1);
   let slipMax=0, mudWheels=0;
   /* Per-wheel mud aggregates for the squelch law (deformation pass):
      each mud wheel contributes its own rolling displacement, its
@@ -1334,84 +671,19 @@ function updateAudio(dt){
     mudRollS+=rollI; mudDefS+=defI;
     mudChurnS+=churnI*(0.35+0.65*input.throttle)*(0.50+0.50*sinkN);
   }
-  // El esfuerzo audible cae al levantar el pedal; el derrape por frenado
-  // se oye en las cubiertas y el cambio descarga momentáneamente el motor.
-  const load=clamp(input.throttle*(.70+.30*slipMax)*(car.shiftT>shiftTime()*.78?.35:1),0,1);
-  /* Rate capped at ~1.5x (was 2.19x): past that the idle's pulse
-     train turns into a knock. RPM still reads clearly because the
-     lowpass and the gain open up with it. Slower smoothing (0.10 s)
-     keeps rate steps from zipping. */
-  /* A drowned engine (this build's engine-dead state: the intake
-     flooded) makes no sound: the loop winds down and the gain
-     closes, whatever the throttle. A damage-killed engine
-     (car.engineDead, 06-damage) is just as silent — its dying
-     cough is the one-shot playEngineDying, fired at the kill. */
-  const engOff=!!car.drowned||!!car.engineDead;
-  /* Audio-side smoothing: car.rpm is itself smooth (physics lerps it
-     at 14/s), but its target tracks driven-wheel speed and `load`
-     tracks the raw max wheel slip — both oscillate with the slip/grip
-     cycle in mud, and with only the 0.10 s setTargetAtTime smoothing
-     that wobble reached the pitch/gain/filter as audible surging
-     under constant throttle. A second, slower low-pass here (rpm
-     0.25 s, load 0.35 s) keeps the sound steady; real acceleration
-     still reads, and the drowned-engine branch bypasses it so the
-     wind-down stays immediate. */
-  if(smRpmX<0){ smRpmX=rpmX; smLoad=load; }
-  /* Upshift bridge: an upshift drops the rpm target ~35% at once
-     (measured rpmX 0.74 -> 0.51), which read as the engine starting
-     its run-up over again — twice per acceleration (shifts at ~46
-     and ~71 km/h). For ~1.1 s after an upshift the audio rpm falls
-     with a slow 1.25 s constant, gliding into the next climb. */
-  if(loadedAudioProfile!==spec){loadedAudioProfile=spec;for(const key in spec.audio?.assets)if(key!=="engineLoop")eventSample(key);}
+  const engOff=!enginePowered();
+  const race=!!spec.audio?.race;
+  const cockpit=isCockpitView();
+  if(loadedAudioProfile!==spec){
+    loadedAudioProfile=spec;smGear=car.gear;
+    for(const key of Object.keys(spec.audio?.assets||{}))eventSample(key);
+  }
   if(car.gear!==smGear&&car.gear>0&&smGear>0&&auTimeMode==='live'){
-    const sound=eventSample(car.gear>smGear?'gearUp':'gearDown');if(sound)auOneShot(sound,.32,1);
+    const sound=eventSample(car.gear>smGear?'gearUp':'gearDown');
+    if(sound)auOneShot(sound,.32,1);
   }
-  if(car.gear>smGear)shiftBridge=1.3;
   smGear=car.gear;
-  if(shiftBridge>0)shiftBridge-=dt;
-  const rpmTau=(rpmX<smRpmX&&shiftBridge>0)?1.5:0.25;
-  smRpmX+=(rpmX-smRpmX)*(1-Math.exp(-dt/rpmTau));
-  smLoad+=(load-smLoad)*(1-Math.exp(-dt/0.35));
-  const engRate=(spec.audio?.pitch??1)*(engOff?0.45:0.82+smRpmX*0.62+smLoad*0.06)*ts;
-  engSrc.playbackRate.setTargetAtTime(engRate,t,0.10);
-  if(engRevSrc)engRevSrc.playbackRate.setTargetAtTime(engRate,t,0.10); // la voz invertida corre a la misma tasa: al fundir a ella, el motor suena al revés a la velocidad del recorrido
-  engFilter.frequency.setTargetAtTime(engOff?120:(340+smRpmX*600+smLoad*240)*(0.55+0.45*ts),t,0.10); // el tono tambien baja con la escala: el lowpass se cierra al ralentizar
-  engGain.gain.setTargetAtTime(!!f1Gain?0:engOff?0.004:0.10+smLoad*0.16+smRpmX*0.05,t,engOff?0.05:0.09);
-  /* VOZ DEL FÓRMULA 1: con el F1 elegido, el loop diésel se calla
-     (su ganancia va a 0 por encima de la ley de arriba, y se
-     calla aunque la voz F1 aún esté decodificando) y manda la
-     grabación real, con su propia ley sobre las MISMAS señales
-     suavizadas (smRpmX/smLoad) y la misma escala de tiempo (ts):
-     la grabación está a 7 420 rpm reales y la tasa la mapea al
-     régimen del juego — 0,62 en ralentí (≈4 600 rpm) → 1,82 en
-     el corte (≈13 500 rpm, el corte exacto del spec: el pulso
-     de escape pasa de ~307 Hz a los ~900 Hz de un V8 a ese
-     régimen) —, filtro que se abre hasta ~5,4 kHz y más nivel
-     que el diésel: un F1 se oye. Ahogado o muerto (engOff) se
-     desploma igual que el diésel. Con cualquier otro coche, la
-     voz F1 queda en 0. (Con el respaldo sintetizado, f1Real
-     false, rige su ley histórica: buffer a 4 500 rpm, rate
-     0,50 → 3,0.) */
-
-  if(f1Gain){
-    if(!!f1Gain){
-      const f1Rate=(engOff?(f1Real?0.28:0.30):f1Real?0.62+smRpmX*1.20+smLoad*0.06:0.50+smRpmX*2.50+smLoad*0.10)*ts;
-      f1Src.playbackRate.setTargetAtTime(f1Rate,t,0.06);
-      if(f1RevSrc)f1RevSrc.playbackRate.setTargetAtTime(f1Rate,t,0.06); // la invertida a la misma tasa: al rebobinar, el F1 suena al revés
-      f1Filter.frequency.setTargetAtTime(engOff?200:(800+smRpmX*4600+smLoad*500)*(0.55+0.45*ts),t,0.08);
-      f1Gain.gain.setTargetAtTime(engOff?0.003:0.085+smLoad*0.075+smRpmX*0.085,t,engOff?0.05:0.07);
-    } else {
-      f1Gain.gain.setTargetAtTime(0.0,t,0.05);
-    }
-  }
-  /* Hard launch: throttle slammed from low at near-standstill -> rev */
-  if((!f1Gain||eventSample('engineLaunch'))&&!engOff&&revCooldown<=0&&prevThrottle<0.55&&input.throttle>0.9&&Math.abs(car._speedFwd||0)<3){
-    auOneShot(eventSample("engineLaunch")||revBuf,0.30,0.97+Math.random()*0.06,0); revCooldown=7; // the sample is a single soft diesel blip (see the rev-replacement note in the header)
-  }
-  if(!engOff&&prevThrottle>.55&&input.throttle<.12&&rpmX>.45&&auTimeMode==="live"){
-    const sound=eventSample("engineOverrun");if(sound)auOneShot(sound,.24,1);
-  }
-  prevThrottle=input.throttle;
+  engineAudio.update(t,ts,engOff,cockpit);
   /* Wind breathes slowly; river swells as the vehicle nears the band.
      Durante el RECORRIDO el ambiente sigue esta MISMA ley (pase
      DVR-3: ya no se funde a 0 — es audio de la simulación, con
@@ -1419,10 +691,13 @@ function updateAudio(dt){
      como la de todo loop; el río sigue la posición restaurada
      del coche, así que en la grabación suena donde sonaba). */
   if(ambForestGain)ambForestGain.gain.setTargetAtTime(0.05,t,0.4);
-  if(ambWindGain)ambWindGain.gain.setTargetAtTime(0.027+0.011*Math.sin(audioT*0.23)+0.007*Math.sin(audioT*0.071+1.7),t,0.4);
+  if(ambWindGain){
+    const airflow=sstep(8,72,Math.hypot(car.vel.x-weather.wind.x,car.vel.z-weather.wind.z))*(race&&cockpit?.13:.072);
+    ambWindGain.gain.setTargetAtTime(0.027+0.011*Math.sin(audioT*.23)+0.007*Math.sin(audioT*.071+1.7)+airflow+.065*sstep(1,20,weather.wind.length()),t,.22);
+  }
   if(ambRiverGain){
     const z=car.pos.z, dz=z<RIVER.z0?RIVER.z0-z:z>RIVER.z1?z-RIVER.z1:0;
-    ambRiverGain.gain.setTargetAtTime(0.24*Math.pow(clamp(1-dz/42,0,1),1.6),t,0.25);
+    ambRiverGain.gain.setTargetAtTime(0.24*Math.pow(clamp(1-Math.hypot(Math.max(0,Math.abs(car.pos.x)-WORLD/2),dz)/42,0,1),1.6),t,0.25);
   }
   /* Churn (continuous, no retriggered transient = no knocking):
      gain follows mud slip under throttle, or water displacement at
@@ -1494,8 +769,8 @@ function updateAudio(dt){
       const wgt=clamp((w.load||0)/staticLoad,0,1.5)*(1-0.75*wet);
       if(wgt<=0.001)continue;
       raw[z]+=wgt; wSum+=wgt; sinkW+=wgt*clamp((w.sink||0)/0.30,0,1);
-      if(z==='asphalt'||z==='dirt'||z==='cement'){
-        const sl=clamp(((w.rho||0)-0.9)/0.5,0,1)*clamp(Math.abs(w.slipAngle||0)/0.18,0,1);
+      if(isPavement(z)){
+        const sl=(w.tyreSlide||0)*(1-wet);
         if(sl>slideHard)slideHard=sl;
       }
     }
@@ -1517,11 +792,9 @@ function updateAudio(dt){
       const fSpd=0.82+0.45*clamp(hv/16,0,1);
       tyreRollFilter.frequency.setTargetAtTime(Math.max(120,mFreq*fSpd*(1-0.22*tyreSinkSm)),t,0.12);
       tyreGritFilter.frequency.setTargetAtTime(mGfreq*(0.9+0.3*clamp(hv/16,0,1)),t,0.12);
-      /* Squeal: only the hard-surface share of the mix can sing,
-         and only while VD says the tyre is past its peak (rho)
-         AND sliding sideways (slip angle) at real speed. */
-      const hardShare=(tyreZoneSm.asphalt+tyreZoneSm.dirt+(tyreZoneSm.cement||0))/smSum;
-      const sqT=0.085*slideHard*hardShare*sstep(2.5,6,hv)*clamp(avgW,0,1);
+      // Misma abrasión que deja marcas: bloqueo, tracción y deriva.
+      const hardShare=(tyreZoneSm.asphalt+tyreZoneSm.cement)/smSum;
+      const sqT=.085*slideHard*hardShare*clamp(avgW,0,1);
       tyreSquealGain.gain.setTargetAtTime(sqT*(spec.audio?.squeal??1),t,0.08);
       tyreSquealFilter.frequency.setTargetAtTime(clamp(950+38*hv,950,1650),t,0.1);
     } else {
