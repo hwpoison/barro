@@ -1,0 +1,562 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="color-scheme" content="light"/>
+<link rel="icon" href="data:,"/>
+<title>Mixer de sonidos — Barro (/sound-mixer)</title>
+<!--
+  MIXER DE SONIDOS INTEGRADO DEL PROYECTO (v128)
+  Ruta especial /sound-mixer: esta página es una utilidad del propio
+  juego, no un artefacto aparte. Vive en assets/mixer/sound-mixer.html
+  y la ruta literal /sound-mixer existe en la raíz del proyecto
+  (carpeta sound-mixer/, cuya página redirige a esta); también se
+  llega abriendo el juego como index.html#/sound-mixer.
+
+  Uso pensado por Guille: correr el juego localmente, abrir esta
+  página en OTRA pestaña y editar mientras se juega en la primera.
+  Las dos pestañas se hablan por BroadcastChannel (mismo origen):
+  cada cambio se aplica en el juego al momento (el juego lo recibe
+  en 10-mixer-live.js y lo aplica con el mismo mecanismo de la base
+  en archivo). Nada se guarda solo: para que una edición quede en
+  el proyecto hay que «Descargar mixer-db.json» y dejar ese archivo
+  en assets/mixer/ — el juego lo lee en cada arranque.
+
+  Datos: la misma base que consulta el juego, mixer-db.json (mismo
+  directorio): selecciones por evento (comportamiento, recorte,
+  loop, volumen, nota) y la cola de mezclas con su primaria (capas
+  de derrape y rodadura). La vista previa reproduce el audio real
+  del juego, ../audio/sfx/fs-<id>.mp3, con el recorte elegido.
+
+  EVENTOS CONECTADOS (v131): cada grupo de «Sonidos por evento»
+  es un evento del motor del juego (derrape, impactos, bocina,
+  rodaduras, ambiente, motores…). Desde acá se manipula en vivo,
+  sin recompilar ni recargar: el interruptor de cada sonido y el
+  de cada evento (campo on de las selecciones), el volumen, el
+  recorte, el loop y — con el selector de evento de cada fila —
+  a qué evento suena cada sonido: el juego (10-mixer-live)
+  resuelve los eventos por ese mapa al aplicar la base, llegue
+  por este canal o por el archivo al arrancar.
+-->
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{background:#3a6ea5;font-family:Tahoma,Verdana,"Segoe UI",sans-serif;font-size:12px;color:#1c1c1c;padding:14px 10px 26px}
+  a{color:#0b4fd6}
+  .win{max-width:1140px;margin:0 auto;background:#ece9d8;border:1px solid #0831d9;border-radius:9px 9px 6px 6px;box-shadow:2px 3px 14px rgba(0,0,0,.45);overflow:hidden}
+  .titlebar{display:flex;align-items:center;gap:8px;padding:5px 8px 6px 10px;color:#fff;background:linear-gradient(180deg,#0997ff 0%,#0053ee 8%,#0050ee 40%,#06f 88%,#005bff 93%,#003dd6 100%);border-radius:8px 8px 0 0;text-shadow:1px 1px 2px rgba(0,0,0,.55)}
+  .titlebar .ttl{font-size:13px;font-weight:700;letter-spacing:.02em;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .titlebar .route{font-weight:400;font-size:11px;background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.35);border-radius:3px;padding:1px 6px}
+  .tbtn{width:22px;height:22px;flex:none;display:inline-flex;align-items:center;justify-content:center;color:#fff;font-size:12px;font-weight:700;text-decoration:none;border:1px solid rgba(255,255,255,.65);border-radius:3px;background:linear-gradient(180deg,#5a8df6,#2f5fe0);cursor:pointer;padding:0}
+  .tbtn.close{background:linear-gradient(180deg,#f0937c,#d9532f)}
+  .toolbar{display:flex;flex-wrap:wrap;gap:5px;align-items:center;padding:6px 8px;background:linear-gradient(180deg,#f4f2e6,#e3dfc9);border-bottom:1px solid #aca899}
+  .xbtn{font-family:inherit;font-size:11px;color:#1c1c1c;background:linear-gradient(180deg,#fdfdfa,#ece9d8 45%,#e0dbc4);border:1px solid #919b9c;border-radius:3px;padding:3px 9px;cursor:pointer;white-space:nowrap}
+  .xbtn:hover{border-color:#e8a13a;box-shadow:inset 0 0 0 1px #ffd27a}
+  .xbtn:active,.xbtn.on{background:linear-gradient(180deg,#ded9c2,#d2ccae);box-shadow:inset 1px 1px 3px rgba(0,0,0,.25)}
+  .xbtn.primary{font-weight:700;border-color:#3c7a3c;background:linear-gradient(180deg,#f2fbe9,#dceec9 45%,#c4dfa4)}
+  .xbtn:disabled{opacity:.45;cursor:default;box-shadow:none}
+  .status{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;padding:5px 10px;background:#f1efe2;border-bottom:1px solid #d4d0c4;font-size:11px}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#b03a2e;box-shadow:inset 0 0 2px rgba(0,0,0,.5);vertical-align:-1px;margin-right:4px}
+  .dot.ok{background:#3f9e3f}
+  .main{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:10px;padding:10px}
+  @media (max-width:900px){.main{grid-template-columns:minmax(0,1fr)}}
+  fieldset{border:1px solid #d0d0bf;border-top-color:#aca899;border-radius:3px;margin:0;padding:8px;background:#f4f2e9;min-width:0}
+  legend{font-size:11px;font-weight:700;color:#0046d5;padding:0 4px}
+  .addbar{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-bottom:8px}
+  .addbar input[type="number"],.addbar select,.notein,.numin{font-family:inherit;font-size:11px;padding:2px 4px;border:1px solid #7f7f7f;background:#fff;color:#1c1c1c}
+  .group{margin-bottom:10px}
+  .ghead{display:flex;align-items:baseline;gap:8px;border-bottom:1px solid #d4d0c4;padding-bottom:2px;margin-bottom:4px}
+  .ghead b{font-size:12px}
+  .ghead span{color:#666;font-size:10px}
+  .ghead .xbtn{margin-left:auto}
+  .row select{font-family:inherit;font-size:11px;padding:2px 3px;border:1px solid #7f7f7f;background:#fff;color:#1c1c1c;max-width:180px}
+  .row{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;padding:4px 5px;background:#fff;border:1px solid #d4d0c4;border-radius:3px;margin-bottom:4px}
+  .row.off{opacity:.55}
+  .row .fs{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .row .nofile{color:#b03a2e;font-size:10px;font-weight:700}
+  .pbtn{width:24px;height:22px;flex:none;font-size:10px;line-height:1}
+  .vol{display:flex;align-items:center;gap:4px}
+  .vol input[type="range"]{width:92px;accent-color:#0054e3}
+  .vol b{font-variant-numeric:tabular-nums;min-width:36px;text-align:right;font-size:11px}
+  .trim{display:flex;align-items:center;gap:3px;color:#444}
+  .numin{width:58px}
+  .notein{flex:1 1 130px;min-width:110px}
+  .mini{font-size:10px;padding:2px 6px}
+  .mixrow{display:flex;flex-wrap:wrap;gap:5px;align-items:center;padding:4px 5px;background:#fff;border:1px solid #d4d0c4;border-radius:3px;margin-bottom:4px;cursor:pointer}
+  .mixrow.sel{border-color:#0054e3;box-shadow:inset 0 0 0 1px #7aa7ff}
+  .mixrow .nm{font-weight:700;flex:1;min-width:90px}
+  .badge{font-size:9px;font-weight:700;color:#fff;background:#3f9e3f;border-radius:2px;padding:1px 5px;letter-spacing:.04em}
+  .ed{border:1px solid #aca899;background:#ece9d8;border-radius:3px;padding:7px;margin-top:6px}
+  .ed h4{margin:0 0 6px;font-size:11px;color:#0046d5}
+  .edgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px 12px;margin-bottom:6px}
+  .fld label{display:flex;justify-content:space-between;font-size:11px;margin-bottom:1px}
+  .fld input[type="range"]{width:100%;accent-color:#0054e3}
+  .fld input[type="text"],.fld select{width:100%;font-family:inherit;font-size:11px;padding:2px 4px;border:1px solid #7f7f7f;background:#fff}
+  .layer{margin-top:6px}
+  .layer h5{margin:0 0 3px;font-size:11px}
+  .statusbar{display:flex;flex-wrap:wrap;gap:4px;padding:4px 6px 6px;background:#ece9d8}
+  .statusbar div{flex:1 1 auto;border:1px solid #d4d0c4;border-right-color:#fff;border-bottom-color:#fff;background:#f1efe2;padding:2px 7px;font-size:10.5px;color:#333;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hidden{display:none!important}
+  .warn{background:#fff4d6;border:1px solid #d8a722;border-radius:3px;padding:6px 8px;margin:10px 10px 0;font-size:11px;line-height:1.5}
+  .empty{color:#666;font-size:11px;padding:4px 2px}
+</style>
+</head>
+<body>
+<div class="win" id="win">
+  <div class="titlebar">
+    <span class="ttl">Mixer de sonidos — Barro</span>
+    <span class="route">/sound-mixer</span>
+    <button class="tbtn" id="btnMin" type="button" title="Minimizar">_</button>
+    <a class="tbtn close" href="../../index.html" title="Cerrar y volver al juego">✕</a>
+  </div>
+  <div id="winBody">
+    <div class="toolbar">
+      <button class="xbtn primary" id="btnApply" type="button">Aplicar al juego</button>
+      <button class="xbtn on" id="btnLive" type="button" aria-pressed="true">En vivo: sí</button>
+      <button class="xbtn" id="btnDownload" type="button">Descargar mixer-db.json</button>
+      <button class="xbtn" id="btnLoadFile" type="button">Cargar JSON…</button>
+      <input type="file" id="fileInp" accept=".json,application/json" class="hidden"/>
+      <button class="xbtn" id="btnReload" type="button">Recargar la base del archivo</button>
+      <a class="xbtn" href="../../index.html" style="text-decoration:none">← Volver al juego</a>
+    </div>
+    <div class="status">
+      <span><span class="dot" id="connDot"></span><span id="connTxt">Buscando el juego en otra pestaña…</span></span>
+      <span id="baseInfo">Base: cargando…</span>
+      <span id="appliedInfo"></span>
+    </div>
+    <div class="warn hidden" id="loadWarn">
+      No se pudo leer <b>mixer-db.json</b> junto a esta página (pasa al abrir el archivo suelto con <b>file://</b>, sin servidor). Serví la carpeta del proyecto con cualquier servidor local (p. ej. <b>python -m http.server</b>) y abrí el juego y esta página desde ese mismo origen, o cargá la base a mano:
+      <button class="xbtn mini" id="btnLoadFile2" type="button">Cargar JSON…</button>
+    </div>
+    <div class="main">
+      <fieldset>
+        <legend>Sonidos por evento</legend>
+        <div class="addbar">
+          <input type="number" id="addFs" placeholder="ID Freesound" min="1" style="width:104px" aria-label="ID de Freesound del sonido a agregar"/>
+          <select id="addBehavior" aria-label="Evento al que se agrega"></select>
+          <button class="xbtn" id="btnAdd" type="button">＋ Agregar</button>
+          <span style="color:#666;font-size:10px">Quitar una selección apaga ese sonido en el juego. Un ID sin archivo en el juego se anota, pero no suena hasta que su audio exista en <i>assets/audio/sfx/</i>.</span>
+        </div>
+        <div id="selList"><div class="empty">Cargando la base…</div></div>
+      </fieldset>
+      <fieldset>
+        <legend>Mezclas</legend>
+        <div class="addbar">
+          <button class="xbtn" id="btnNewMix" type="button">＋ Nueva mezcla</button>
+          <span style="color:#666;font-size:10px">La <b>primaria</b> es la que manda sobre las capas de derrape y rodadura en el juego.</span>
+        </div>
+        <div id="mixList"><div class="empty">Cargando…</div></div>
+        <div id="mixEditor"></div>
+      </fieldset>
+    </div>
+    <div class="statusbar">
+      <div id="sbLeft">Mixer integrado del proyecto · los cambios viven en esta pestaña hasta descargar la base</div>
+      <div id="sbRight" style="flex:0 1 auto">Sin cambios</div>
+    </div>
+  </div>
+</div>
+<script>
+'use strict';
+/* ================= ESTADO ================= */
+var DB=null;              // la base cargada {selections, mixes, primaryMix, ...}
+var dirty=false;          // hay cambios no descargados al archivo
+var autoApply=true;       // «En vivo»: cada cambio se manda al juego
+var editingMixId=null;    // mezcla abierta en el editor
+var applyTimer=null;
+var bc=null, lastPong=0, lastAppliedTxt='';
+var audio=new Audio(); audio.preload='auto';
+var playingFs=null;       // fs sonando en vista previa (o null)
+
+function $(id){ return document.getElementById(id); }
+function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function clamp(v,a,b){ v=+v; if(!isFinite(v))v=a; return Math.min(b,Math.max(a,v)); }
+function fmtT(d){ try{ return d.toLocaleTimeString('es',{hour:'2-digit',minute:'2-digit',second:'2-digit'}); }catch(_){ return ''; } }
+
+/* ================= CANAL CON EL JUEGO ================= */
+try{ bc=new BroadcastChannel('barro-mixer-live'); }catch(_){ bc=null; }
+if(bc){
+  bc.onmessage=function(ev){
+    var m=ev&&ev.data; if(!m||typeof m!=='object')return;
+    if(m.type==='pong'){ lastPong=Date.now(); }
+    else if(m.type==='applied'){ lastAppliedTxt='Aplicado en el juego · '+fmtT(new Date()); renderStatus(); }
+  };
+}
+function pingGame(){ if(bc){ try{ bc.postMessage({type:'ping'}); }catch(_){ } } }
+setInterval(function(){ pingGame(); renderStatus(); },2500);
+
+function buildExport(){
+  return {
+    exportedAt:new Date().toISOString(),
+    format:'barro-mixer-db',
+    mixes:DB?DB.mixes:[],
+    primaryMix:DB?DB.primaryMix:null,
+    selections:DB?DB.selections:[],
+    source:'Mixer integrado del juego — ruta /sound-mixer (assets/mixer/sound-mixer.html)',
+    version:1
+  };
+}
+function broadcast(){
+  if(!bc||!DB)return;
+  try{ bc.postMessage({type:'db',data:buildExport()}); }catch(_){ }
+}
+function markChanged(){
+  dirty=true;
+  renderStatus();
+  if(autoApply){ clearTimeout(applyTimer); applyTimer=setTimeout(broadcast,220); }
+}
+function renderStatus(){
+  var ok=bc&&(Date.now()-lastPong<6500);
+  $('connDot').className='dot'+(ok?' ok':'');
+  $('connTxt').textContent=!bc?'Este navegador no admite el canal entre pestañas: usá «Descargar» y la carga manual del panel del juego.'
+    :ok?'Juego conectado en otra pestaña — los cambios se escuchan al momento'
+    :'Sin juego abierto: abrí el juego en otra pestaña (mismo servidor) y esta se conecta sola';
+  if(DB){
+    var pm=DB.primaryMix;
+    $('baseInfo').textContent='Base: '+DB.selections.length+' selecciones · '+DB.mixes.length+' mezclas · primaria: '+(pm?(pm.name||'Sin nombre'):'ninguna');
+  }
+  $('appliedInfo').textContent=lastAppliedTxt;
+  $('sbRight').textContent=dirty?'Cambios sin descargar — el archivo de la base sigue como estaba':'Sin cambios';
+  $('btnApply').disabled=!DB;
+  $('btnDownload').disabled=!DB;
+  $('btnNewMix').disabled=!DB;
+}
+
+/* ================= CARGA DE LA BASE ================= */
+function adoptDb(data,label){
+  if(!data||typeof data!=='object')return false;
+  var sels=Array.isArray(data.selections)?data.selections:(Array.isArray(data)?data:null);
+  if(!sels)return false;
+  DB={
+    selections:sels.filter(function(s){ return s&&typeof s.freesoundId==='number'; }),
+    mixes:Array.isArray(data.mixes)?data.mixes:[],
+    primaryMix:data.primaryMix||null,
+    exportedAt:data.exportedAt||null
+  };
+  if(!DB.primaryMix&&DB.mixes.length){
+    var p=DB.mixes.filter(function(m){ return m&&m.isPrimary; })[0];
+    if(p)DB.primaryMix=p;
+  }
+  dirty=false; editingMixId=null; stopPreview();
+  $('loadWarn').classList.add('hidden');
+  renderSelections(); renderMixes(); renderStatus();
+  if(label)lastAppliedTxt=label;
+  return true;
+}
+function loadFromFile(){
+  fetch('mixer-db.json',{cache:'no-store'})
+    .then(function(r){ if(!r.ok)throw new Error('HTTP '+r.status); return r.json(); })
+    .then(function(d){ if(!adoptDb(d))$('loadWarn').classList.remove('hidden'); renderStatus(); })
+    .catch(function(){ $('loadWarn').classList.remove('hidden'); $('selList').innerHTML='<div class="empty">Sin base cargada todavía.</div>'; $('mixList').innerHTML=''; renderStatus(); });
+}
+
+/* ================= VISTA PREVIA ================= */
+function stopPreview(){
+  try{ audio.pause(); }catch(_){ }
+  playingFs=null;
+  var bs=document.querySelectorAll('.pbtn');
+  for(var i=0;i<bs.length;i++)bs[i].textContent='▶';
+}
+audio.addEventListener('timeupdate',function(){
+  if(playingFs==null)return;
+  var s=findSel(playingFs); if(!s)return;
+  if(audio.currentTime>=+s.endSec){
+    if(s.loop){ try{ audio.currentTime=+s.startSec; }catch(_){ } }
+    else stopPreview();
+  }
+});
+audio.addEventListener('error',function(){
+  if(playingFs==null)return;
+  var row=document.querySelector('.row[data-fs="'+playingFs+'"]');
+  if(row&&!row.querySelector('.nofile')){
+    var t=document.createElement('span'); t.className='nofile'; t.textContent='sin archivo en el juego';
+    row.appendChild(t);
+  }
+  stopPreview();
+});
+function findSel(fs){ if(!DB)return null; for(var i=0;i<DB.selections.length;i++)if(DB.selections[i].freesoundId===fs)return DB.selections[i]; return null; }
+function playSel(fs,btn){
+  var s=findSel(fs); if(!s)return;
+  if(playingFs===fs){ stopPreview(); return; }
+  stopPreview();
+  playingFs=fs; btn.textContent='⏸';
+  audio.src='../audio/sfx/fs-'+fs+'.mp3';
+  audio.volume=Math.min(1,clamp(s.volume,0,150)/100); // vista previa ∝ al volumen guardado
+  var start=function(){
+    try{ audio.currentTime=+s.startSec; }catch(_){ }
+    audio.play().catch(function(){ stopPreview(); });
+    audio.removeEventListener('loadedmetadata',start);
+  };
+  audio.addEventListener('loadedmetadata',start);
+  if(audio.readyState>=1)start();
+}
+
+/* ================= SECCIÓN · SONIDOS POR EVENTO ================= */
+/* Los eventos del motor del juego (los behavior del catálogo de
+   10-sfx y las capas de motor): el selector de cada fila ofrece
+   esta lista completa, así un sonido se puede mover a un evento
+   aunque ese evento haya quedado vacío. */
+var EVENTS=['Arranque F1','Acelerón V8','Bocina','Choque fuerte','Choque fuerte con vidrio','Derrape','Doblado de chapa','Golpe de carrocería','Golpe de suspensión','Golpe metálico fuerte','Golpe metálico ligero','Lluvia fuerte','Lluvia ligera','Motor eléctrico','Raspado de metal','Rodadura en arena','Rodadura en asfalto','Rodadura en barro','Rodadura en grava','Rotura de vidrio','Salpicadura de agua','Trueno lejano','Viento de desierto','Viento fuerte','Viento suave','Loop motor buggy','Loop motor ralentí SUV','Loop motor ralentí camión diésel'];
+function eventList(){
+  var out=EVENTS.slice();
+  if(DB)DB.selections.forEach(function(s){ if(s.behavior&&out.indexOf(s.behavior)<0)out.push(s.behavior); });
+  return out;
+}
+function behaviorOptions(cur){
+  var h='<option value=""'+(cur===''?' selected':'')+'>Sin evento</option>';
+  h+=eventList().map(function(b){ return '<option value="'+esc(b)+'"'+(b===cur?' selected':'')+'>'+esc(b)+'</option>'; }).join('');
+  return h;
+}
+function renderSelections(){
+  var host=$('selList'); if(!DB){ host.innerHTML=''; return; }
+  var evs=eventList();
+  var sel=$('addBehavior'), prev=sel.value;
+  sel.innerHTML=evs.map(function(b){ return '<option value="'+esc(b)+'">'+esc(b)+'</option>'; }).join('');
+  if(evs.indexOf(prev)>=0)sel.value=prev;
+  var groups=evs.filter(function(b){ return DB.selections.some(function(s){ return s.behavior===b; }); });
+  if(DB.selections.some(function(s){ return !s.behavior; }))groups.push('');
+  var html='';
+  groups.forEach(function(b){
+    var rows=DB.selections.filter(function(s){ return (s.behavior||'')===b; });
+    var allOff=rows.length>0&&rows.every(function(s){ return s.on===false; });
+    html+='<div class="group"><div class="ghead"><b>'+esc(b||'Sin evento asignado')+'</b><span>'+rows.length+(rows.length===1?' sonido':' sonidos')+'</span>'
+      +(b?'<button class="xbtn mini" type="button" data-gact="on" data-behavior="'+esc(b)+'">'+(allOff?'Evento: no suena':'Evento: suena')+'</button>':'')
+      +'</div>';
+    rows.forEach(function(s){
+      html+='<div class="row'+(s.on===false?' off':'')+'" data-fs="'+s.freesoundId+'">'
+        +'<button class="xbtn pbtn" type="button" data-act="play" title="Escuchar con el recorte">▶</button>'
+        +'<span class="fs">fs-'+s.freesoundId+'</span>'
+        +'<button class="xbtn mini" type="button" data-act="on">'+(s.on===false?'No suena':'Suena')+'</button>'
+        +'<select data-act="behavior" aria-label="Evento del sonido">'+behaviorOptions(s.behavior||'')+'</select>'
+        +'<span class="vol"><input type="range" min="0" max="150" step="1" value="'+clamp(s.volume,0,150)+'" data-act="vol" aria-label="Volumen"/><b>'+clamp(s.volume,0,150)+'%</b></span>'
+        +'<span class="trim">recorte <input class="numin" type="number" min="0" step="0.01" value="'+(+s.startSec||0)+'" data-act="start" aria-label="Inicio del recorte (s)"/> – <input class="numin" type="number" min="0" step="0.01" value="'+(+s.endSec||0)+'" data-act="end" aria-label="Fin del recorte (s)"/> s</span>'
+        +'<button class="xbtn mini" type="button" data-act="loop">'+(s.loop?'Loop: sí':'Loop: no')+'</button>'
+        +'<button class="xbtn mini" type="button" data-act="del">Quitar</button>'
+        +'<input class="notein" type="text" value="'+esc(s.note||'')+'" placeholder="Nota…" data-act="note" aria-label="Nota"/>'
+        +'</div>';
+    });
+    html+='</div>';
+  });
+  host.innerHTML=html||'<div class="empty">La base no trae selecciones.</div>';
+}
+$('selList').addEventListener('click',function(ev){
+  var gbtn=ev.target.closest('[data-gact]');
+  if(gbtn&&DB){
+    var gb=gbtn.getAttribute('data-behavior');
+    var grows=DB.selections.filter(function(x){ return (x.behavior||'')===gb; });
+    var gAllOff=grows.length>0&&grows.every(function(x){ return x.on===false; });
+    grows.forEach(function(x){ x.on=gAllOff?true:false; x.updatedAt=new Date().toISOString(); });
+    markChanged(); renderSelections();
+    return;
+  }
+  var btn=ev.target.closest('[data-act]'); if(!btn)return;
+  var row=ev.target.closest('.row'); if(!row)return;
+  var fs=+row.getAttribute('data-fs'), s=findSel(fs); if(!s)return;
+  var act=btn.getAttribute('data-act');
+  if(act==='play')playSel(fs,btn);
+  else if(act==='on'){ s.on=(s.on===false)?true:false; s.updatedAt=new Date().toISOString(); btn.textContent=s.on?'Suena':'No suena'; row.classList.toggle('off',!s.on); markChanged(); }
+  else if(act==='loop'){ s.loop=!s.loop; s.updatedAt=new Date().toISOString(); btn.textContent=s.loop?'Loop: sí':'Loop: no'; markChanged(); }
+  else if(act==='del'){
+    stopPreview();
+    DB.selections=DB.selections.filter(function(x){ return x!==s; });
+    markChanged(); renderSelections(); renderMixes();
+  }
+});
+$('selList').addEventListener('change',function(ev){
+  var selEl=ev.target.closest('[data-act="behavior"]'); if(!selEl)return;
+  var row=ev.target.closest('.row'); if(!row)return;
+  var s=findSel(+row.getAttribute('data-fs')); if(!s)return;
+  s.behavior=selEl.value;
+  s.updatedAt=new Date().toISOString();
+  markChanged(); renderSelections();
+});
+$('selList').addEventListener('input',function(ev){
+  var inp=ev.target.closest('[data-act]'); if(!inp)return;
+  var row=ev.target.closest('.row'); if(!row)return;
+  var s=findSel(+row.getAttribute('data-fs')); if(!s)return;
+  var act=inp.getAttribute('data-act');
+  if(act==='vol'){
+    s.volume=clamp(inp.value,0,150);
+    row.querySelector('.vol b').textContent=s.volume+'%';
+    if(playingFs===s.freesoundId)audio.volume=Math.min(1,s.volume/100);
+  }else if(act==='start'){ s.startSec=Math.max(0,+inp.value||0); if(s.endSec<s.startSec)s.endSec=s.startSec; }
+  else if(act==='end'){ s.endSec=Math.max(0,+inp.value||0); }
+  else if(act==='note'){ s.note=inp.value; }
+  else return;
+  s.updatedAt=new Date().toISOString();
+  markChanged();
+});
+$('btnAdd').addEventListener('click',function(){
+  if(!DB)return;
+  var fs=parseInt($('addFs').value,10), b=$('addBehavior').value;
+  if(!isFinite(fs)||fs<=0||!b)return;
+  if(findSel(fs)){ lastAppliedTxt='fs-'+fs+' ya está en la base (un sonido vive en un solo evento).'; renderStatus(); return; }
+  DB.selections.push({behavior:b,endSec:2,freesoundId:fs,loop:false,note:'',on:true,startSec:0,updatedAt:new Date().toISOString(),volume:100});
+  $('addFs').value='';
+  markChanged(); renderSelections();
+});
+
+/* ================= SECCIÓN · MEZCLAS ================= */
+function findMix(id){ if(!DB)return null; for(var i=0;i<DB.mixes.length;i++)if(DB.mixes[i].id===id)return DB.mixes[i]; return null; }
+function syncPrimary(){
+  if(!DB)return;
+  var p=DB.mixes.filter(function(m){ return m&&m.isPrimary; })[0]||null;
+  DB.primaryMix=p;
+}
+function seedLayers(m){
+  if(!DB)return;
+  m.skidSounds=DB.selections.filter(function(s){ return s.behavior==='Derrape'; })
+    .map(function(s){ return {freesoundId:s.freesoundId,on:true,volume:clamp(s.volume,0,100)}; });
+  m.rollSounds=DB.selections.filter(function(s){ return /^Rodadura/.test(s.behavior||''); })
+    .map(function(s){ return {freesoundId:s.freesoundId,on:true,volume:clamp(s.volume,0,100)}; });
+}
+function renderMixes(){
+  var host=$('mixList'); if(!DB){ host.innerHTML=''; $('mixEditor').innerHTML=''; return; }
+  if(!DB.mixes.length){ host.innerHTML='<div class="empty">Todavía no hay mezclas guardadas. Creá una y marcala primaria para que mande en el juego.</div>'; }
+  else{
+    host.innerHTML=DB.mixes.map(function(m){
+      return '<div class="mixrow'+(m.id===editingMixId?' sel':'')+'" data-mix="'+m.id+'">'
+        +'<span class="nm">'+esc(m.name||'Sin nombre')+'</span>'
+        +(m.isPrimary?'<span class="badge">PRIMARIA</span>':'<button class="xbtn mini" type="button" data-mact="primary">Hacer primaria</button>')
+        +'<button class="xbtn mini" type="button" data-mact="edit">'+(m.id===editingMixId?'Cerrar':'Editar')+'</button>'
+        +'<button class="xbtn mini" type="button" data-mact="del">Borrar</button>'
+        +'</div>';
+    }).join('');
+  }
+  renderMixEditor();
+}
+function layerRows(list,layer){
+  if(!list||!list.length)return '<div class="empty">Sin sonidos en esta capa. «Rellenar desde las selecciones» trae los candidatos del evento.</div>';
+  return list.map(function(it,idx){
+    return '<div class="row'+(it.on===false?' off':'')+'" data-layer="'+layer+'" data-idx="'+idx+'">'
+      +'<button class="xbtn mini" type="button" data-lact="on">'+(it.on===false?'No suena':'Suena')+'</button>'
+      +'<span class="fs">fs-'+it.freesoundId+'</span>'
+      +'<span class="vol"><input type="range" min="0" max="100" step="1" value="'+clamp(it.volume,0,100)+'" data-lact="vol" aria-label="Volumen en la capa"/><b>'+clamp(it.volume,0,100)+'%</b></span>'
+      +'<button class="xbtn mini" type="button" data-lact="del">Quitar</button>'
+      +'</div>';
+  }).join('');
+}
+function renderMixEditor(){
+  var host=$('mixEditor'), m=findMix(editingMixId);
+  if(!m){ host.innerHTML=''; return; }
+  host.innerHTML='<div class="ed"><h4>Editando: '+esc(m.name||'Sin nombre')+(m.isPrimary?' · PRIMARIA':'')+'</h4>'
+    +'<div class="edgrid">'
+    +'<div class="fld"><label>Nombre</label><input type="text" id="mxName" value="'+esc(m.name||'')+'"/></div>'
+    +'<div class="fld"><label>Superficie</label><select id="mxSurface">'
+    +['Asfalto','Grava','Barro','Arena'].map(function(x){ return '<option'+(m.surface===x?' selected':'')+'>'+x+'</option>'; }).join('')+'</select></div>'
+    +'<div class="fld"><label><span>Deslizamiento</span><b id="mxSlipVal">'+clamp(m.slipPct,0,100)+'%</b></label><input type="range" id="mxSlip" min="0" max="100" step="1" value="'+clamp(m.slipPct,0,100)+'"/></div>'
+    +'<div class="fld"><label><span>Velocidad</span><b id="mxSpeedVal">'+clamp(m.speed,0,220)+' km/h</b></label><input type="range" id="mxSpeed" min="0" max="220" step="1" value="'+clamp(m.speed,0,220)+'"/></div>'
+    +'<div class="fld"><label><span>Volumen capa derrape</span><b id="mxSkidVolVal">'+clamp(m.skidVol,0,100)+'%</b></label><input type="range" id="mxSkidVol" min="0" max="100" step="1" value="'+clamp(m.skidVol,0,100)+'"/></div>'
+    +'<div class="fld"><label><span>Volumen capa rodadura</span><b id="mxRollVolVal">'+clamp(m.rollVol,0,100)+'%</b></label><input type="range" id="mxRollVol" min="0" max="100" step="1" value="'+clamp(m.rollVol,0,100)+'"/></div>'
+    +'</div>'
+    +'<button class="xbtn mini" type="button" id="mxSeed">Rellenar capas desde las selecciones</button>'
+    +'<div class="layer"><h5>Capa · Chillido (derrape)</h5>'+layerRows(m.skidSounds,'skid')+'</div>'
+    +'<div class="layer"><h5>Capa · Rodadura</h5>'+layerRows(m.rollSounds,'roll')+'</div>'
+    +'</div>';
+  $('mxName').addEventListener('input',function(){ m.name=this.value; syncPrimary(); markChanged(); var nm=document.querySelector('.mixrow[data-mix="'+m.id+'"] .nm'); if(nm)nm.textContent=m.name||'Sin nombre'; });
+  $('mxSurface').addEventListener('change',function(){ m.surface=this.value; syncPrimary(); markChanged(); });
+  var bindRange=function(id,valId,fn,suffix){
+    $(id).addEventListener('input',function(){ var v=+this.value; fn(v); $(valId).textContent=v+suffix; syncPrimary(); markChanged(); });
+  };
+  bindRange('mxSlip','mxSlipVal',function(v){ m.slipPct=v; },'%');
+  bindRange('mxSpeed','mxSpeedVal',function(v){ m.speed=v; },' km/h');
+  bindRange('mxSkidVol','mxSkidVolVal',function(v){ m.skidVol=v; },'%');
+  bindRange('mxRollVol','mxRollVolVal',function(v){ m.rollVol=v; },'%');
+  $('mxSeed').addEventListener('click',function(){ seedLayers(m); syncPrimary(); markChanged(); renderMixEditor(); });
+}
+$('mixList').addEventListener('click',function(ev){
+  var btn=ev.target.closest('[data-mact]'), rowEl=ev.target.closest('.mixrow');
+  if(!rowEl||!DB)return;
+  var m=findMix(+rowEl.getAttribute('data-mix')); if(!m)return;
+  if(!btn){ editingMixId=(editingMixId===m.id?null:m.id); renderMixes(); return; }
+  var act=btn.getAttribute('data-mact');
+  if(act==='edit'){ editingMixId=(editingMixId===m.id?null:m.id); renderMixes(); }
+  else if(act==='primary'){
+    DB.mixes.forEach(function(x){ x.isPrimary=(x===m); });
+    syncPrimary(); markChanged(); renderMixes(); renderStatus();
+  }else if(act==='del'){
+    var wasPrimary=!!m.isPrimary;
+    DB.mixes=DB.mixes.filter(function(x){ return x!==m; });
+    if(editingMixId===m.id)editingMixId=null;
+    if(wasPrimary&&DB.mixes.length)DB.mixes[DB.mixes.length-1].isPrimary=true; // como en el banco: pasa a serlo la más reciente
+    syncPrimary(); markChanged(); renderMixes(); renderStatus();
+  }
+});
+$('mixEditor').addEventListener('click',function(ev){
+  var btn=ev.target.closest('[data-lact]'); if(!btn)return;
+  var row=ev.target.closest('.row'); if(!row)return;
+  var m=findMix(editingMixId); if(!m)return;
+  var list=row.getAttribute('data-layer')==='skid'?m.skidSounds:m.rollSounds;
+  var it=list[+row.getAttribute('data-idx')]; if(!it)return;
+  var act=btn.getAttribute('data-lact');
+  if(act==='on'){ it.on=(it.on===false); btn.textContent=it.on?'Suena':'No suena'; row.classList.toggle('off',!it.on); syncPrimary(); markChanged(); }
+  else if(act==='del'){ list.splice(+row.getAttribute('data-idx'),1); syncPrimary(); markChanged(); renderMixEditor(); }
+});
+$('mixEditor').addEventListener('input',function(ev){
+  var inp=ev.target.closest('[data-lact="vol"]'); if(!inp)return;
+  var row=ev.target.closest('.row'); if(!row)return;
+  var m=findMix(editingMixId); if(!m)return;
+  var list=row.getAttribute('data-layer')==='skid'?m.skidSounds:m.rollSounds;
+  var it=list[+row.getAttribute('data-idx')]; if(!it)return;
+  it.volume=clamp(inp.value,0,100);
+  row.querySelector('.vol b').textContent=it.volume+'%';
+  syncPrimary(); markChanged();
+});
+$('btnNewMix').addEventListener('click',function(){
+  if(!DB)return;
+  var m={id:Date.now(),name:'Mezcla '+(DB.mixes.length+1),slipPct:45,speed:60,surface:'Asfalto',skidVol:100,rollVol:100,skidSounds:[],rollSounds:[],isPrimary:DB.mixes.length===0};
+  seedLayers(m);
+  DB.mixes.push(m);
+  if(m.isPrimary)syncPrimary();
+  editingMixId=m.id;
+  markChanged(); renderMixes(); renderStatus();
+});
+
+/* ================= BARRA DE HERRAMIENTAS ================= */
+$('btnMin').addEventListener('click',function(){ var b=$('winBody'); b.classList.toggle('hidden'); this.textContent=b.classList.contains('hidden')?'▢':'_'; });
+$('btnLive').addEventListener('click',function(){
+  autoApply=!autoApply;
+  this.classList.toggle('on',autoApply);
+  this.setAttribute('aria-pressed',autoApply?'true':'false');
+  this.textContent='En vivo: '+(autoApply?'sí':'no');
+  if(autoApply)broadcast();
+});
+$('btnApply').addEventListener('click',function(){
+  if(!DB)return;
+  broadcast();
+  lastAppliedTxt='Enviado al juego · '+fmtT(new Date())+' (si hay una pestaña del juego abierta, lo aplica al momento)';
+  renderStatus();
+});
+$('btnDownload').addEventListener('click',function(){
+  if(!DB)return;
+  var blob=new Blob([JSON.stringify(buildExport(),null,2)],{type:'application/json'});
+  var a=document.createElement('a');
+  a.href=URL.createObjectURL(blob); a.download='mixer-db.json';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); },4000);
+  dirty=false; lastAppliedTxt='Base descargada · '+fmtT(new Date())+' — dejala en assets/mixer/ para que quede en el proyecto';
+  renderStatus();
+});
+function pickFile(){ $('fileInp').click(); }
+$('btnLoadFile').addEventListener('click',pickFile);
+$('btnLoadFile2').addEventListener('click',pickFile);
+$('fileInp').addEventListener('change',function(){
+  var f=this.files&&this.files[0]; this.value='';
+  if(!f)return;
+  f.text().then(function(txt){
+    var data=null;
+    try{ data=JSON.parse(txt); }catch(_){ }
+    if(data&&adoptDb(data)){ lastAppliedTxt='Base cargada desde «'+f.name+'»'; if(autoApply)broadcast(); }
+    else lastAppliedTxt='«'+f.name+'» no es una base del mixer válida; no se cambió nada.';
+    renderStatus();
+  });
+});
+$('btnReload').addEventListener('click',function(){ lastAppliedTxt=''; loadFromFile(); });
+
+/* ================= ARRANQUE ================= */
+renderStatus();
+loadFromFile();
+pingGame();
+</script>
+</body>
+</html>

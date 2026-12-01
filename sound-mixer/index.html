@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8"/>
+<title>Mixer de sonidos — Barro (/sound-mixer)</title>
+<!--
+  RUTA /sound-mixer DEL PROYECTO (v128): esta carpeta ES la ruta
+  especial que pidió Guille. Al correr el proyecto localmente con
+  cualquier servidor de archivos, abrir /sound-mixer (o
+  /sound-mixer/) cae en esta página, que lleva al mixer de verdad:
+  assets/mixer/sound-mixer.html (ahí vive la interfaz, junto a la
+  base mixer-db.json que edita y a un paso de los audios).
+  Redirección por tres vías (script, meta refresh y enlace) para
+  que funcione con cualquier servidor y sin JavaScript.
+-->
+<script>location.replace('../assets/mixer/sound-mixer.html');</script>
+<meta http-equiv="refresh" content="0; url=../assets/mixer/sound-mixer.html"/>
+</head>
+<body style="font-family:Tahoma,Verdana,sans-serif;background:#3a6ea5;color:#fff;padding:24px">
+<p>Abriendo el mixer de sonidos… Si no pasa nada, entrá directo:
+<a href="../assets/mixer/sound-mixer.html" style="color:#ffe27a">assets/mixer/sound-mixer.html</a></p>
+</body>
+</html>

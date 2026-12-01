@@ -2,6 +2,15 @@
 <html lang="es">
 <head>
 <meta charset="utf-8"/>
+<script>
+/* Ruta especial /sound-mixer (v128): abrir el juego con
+   #/sound-mixer (o #sound-mixer) lleva directo a la página del
+   mixer, la utilidad integrada del proyecto para editar los
+   sonidos en otra pestaña mientras se juega en esta. Al correr
+   el proyecto localmente también se puede abrir el archivo
+   por su ruta: assets/mixer/sound-mixer.html. */
+if(location.hash.replace(/^#\/?/,'')==='sound-mixer')location.replace('assets/mixer/sound-mixer.html');
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
 <meta name="color-scheme" content="dark"/>
 <link rel="icon" href="data:,"/>
@@ -98,10 +107,13 @@
   <button data-panel="panelTime" role="menuitem">Tiempo · pausa y rebobinado <span class="st" data-st="panelTime"></span></button>
   <button data-panel="panelLocations" role="menuitem">Ubicaciones <span class="st" data-st="panelLocations"></span></button>
   <button data-panel="panelSituations" role="menuitem">Situaciones <span class="st" data-st="panelSituations"></span></button>
+  <button data-panel="panelImpact" role="menuitem">Prueba de impactos <span class="st" data-st="panelImpact"></span></button>
+  <button data-panel="panelMixer" role="menuitem">Mixer en vivo <span class="st" data-st="panelMixer"></span></button>
   <button data-panel="perfBox" role="menuitem">Rendimiento (FPS) <span class="st" data-st="perfBox"></span></button>
   <button data-panel="terrainBox" role="menuitem">Terreno actual <span class="st" data-st="terrainBox"></span></button>
   <button id="menuSlowmo" role="menuitem">Cámara lenta (T) <span class="st" id="menuSlowmoSt">○ desactivada</span></button>
   <button id="menuDriver" role="menuitem">Primera persona <span class="st" id="driverState">○ inactiva</span></button><button data-panel="driverMap" role="menuitem">Minimapa <span class="st" data-st="driverMap"></span></button><button id="menuMute" role="menuitem">Sonido <span class="st" id="menuMuteSt">● activado</span></button>
+  <button id="menuSoundNow" role="menuitem">Evento de sonido <span class="st" id="soundNowSt">● visible</span></button>
   <div class="menuSection" role="presentation">Rendimiento · gráficos</div>
   <button data-gfx="bajo" role="menuitem">Gráficos: Bajo <span class="st" data-gfx-st="bajo">○</span></button>
   <button data-gfx="medio" role="menuitem">Gráficos: Medio <span class="st" data-gfx-st="medio">○</span></button>
@@ -117,6 +129,21 @@
   <button class="panelClose" type="button" title="Cerrar panel" aria-label="Cerrar panel">×</button>
 </div>
 <div id="stuckBanner">⚠ ATASCADO — probá marcha baja, bloqueo o retroceder</div>
+
+<!-- Mini label de sonido en vivo (10-sound-now): la cabecera
+     muestra qué voces continuas o mezcla están sonando, y debajo
+     los eventos se APILAN como una lista (#soundNowFeed): cada
+     disparo nuevo entra arriba, empuja a los anteriores hacia
+     abajo atenuándolos, y el más viejo se desvanece y desaparece.
+     Se apaga con su × o desde el menú ☰ («Evento de sonido»). -->
+<div id="soundNow" class="plate" role="status">
+  <div id="soundNowHead">
+    <span id="soundNowDot" aria-hidden="true"></span>
+    <span id="soundNowText">Sonido: —</span>
+    <button id="soundNowOff" type="button" title="Ocultar el evento de sonido" aria-label="Ocultar el evento de sonido">×</button>
+  </div>
+  <div id="soundNowFeed"></div>
+</div>
 
 <div id="cockpitDash" hidden aria-label="Indicadores del piloto">
   <span id="cockpitRev" aria-hidden="true"></span>
@@ -371,6 +398,69 @@
   </div>
 </section>
 
+<section id="panelImpact" class="plate catPanel" style="display:none" aria-labelledby="impactTitle">
+  <h2 id="impactTitle">PRUEBA DE IMPACTOS</h2>
+  <button class="panelClose" type="button" title="Cerrar panel" aria-label="Cerrar panel">×</button>
+  <div class="situations-scroll" tabindex="0" aria-label="Ensayos de impacto y ajuste de la mezcla">
+    <section>
+      <h3>Caídas (aterrizaje)</h3>
+      <div class="situations-grid">
+        <button class="tog" id="impDrop05">Soltar desde 0,5 m</button>
+        <button class="tog" id="impDrop2">Soltar desde 2 m</button>
+        <button class="tog" id="impDrop5">Soltar desde 5 m</button>
+      </div>
+    </section>
+    <section>
+      <h3>Choques contra roca</h3>
+      <div class="situations-grid">
+        <button class="tog" id="impCrash20">Chocar a 20 km/h</button>
+        <button class="tog" id="impCrash60">Chocar a 60 km/h</button>
+        <button class="tog" id="impCrash120">Chocar a 120 km/h</button>
+      </div>
+    </section>
+    <section>
+      <h3>Último impacto medido</h3>
+      <div id="impactReadout"><div class="impArm">Todavía no se midió ningún impacto. Lanzá un ensayo o golpeá algo manejando.</div></div>
+    </section>
+    <section>
+      <h3>Ajuste de la mezcla</h3>
+      <label for="impTuneMaster" style="display:flex;justify-content:space-between"><span>Volumen general de impactos</span><b id="impTuneMasterVal" style="color:#f3ead2">×1,00</b></label>
+      <input type="range" id="impTuneMaster" min="0" max="1.5" step="0.05" value="1" aria-label="Volumen general de impactos"/>
+      <label for="impTuneMetal" style="display:flex;justify-content:space-between"><span>El metal entra desde severidad</span><b id="impTuneMetalVal" style="color:#f3ead2">35%</b></label>
+      <input type="range" id="impTuneMetal" min="0.1" max="0.8" step="0.05" value="0.35" aria-label="Severidad desde la que entra el metal en un choque"/>
+      <label for="impTuneLand" style="display:flex;justify-content:space-between"><span>Un aterrizaje suma chapa desde</span><b id="impTuneLandVal" style="color:#f3ead2">82%</b></label>
+      <input type="range" id="impTuneLand" min="0.5" max="1" step="0.02" value="0.82" aria-label="Severidad desde la que un aterrizaje suma chapa"/>
+      <div style="margin-top:7px;font-size:10px;line-height:1.5;color:#8f8672">Cada ensayo repone el coche reparado y la física real decide el golpe: lo que se mide arriba es el impacto de verdad, con la mezcla de capas que sonó. Mové los deslizadores y repetí el ensayo para comparar de oído.</div>
+    </section>
+  </div>
+</section>
+
+<section id="panelMixer" class="plate catPanel" style="display:none" aria-labelledby="mixerTitle">
+  <h2 id="mixerTitle">MIXER EN VIVO</h2>
+  <button class="panelClose" type="button" title="Cerrar panel" aria-label="Cerrar panel">×</button>
+  <div class="situations-scroll" tabindex="0" aria-label="Base del mixer que consulta el juego">
+    <section>
+      <h3>Base que consulta el juego</h3>
+      <div id="mixerLiveReadout"><div class="impArm">Consultando la base del mixer…</div></div>
+      <div style="display:flex;gap:6px;margin-top:8px">
+        <button class="tog" id="mixerReload" type="button">Releer la base</button>
+        <button class="tog" id="mixerRestore" type="button">Banco integrado</button>
+      </div>
+      <a class="tog" href="assets/mixer/sound-mixer.html" target="_blank" rel="noopener" style="display:block;text-align:center;text-decoration:none;margin-top:6px">Abrir el mixer en otra pestaña</a>
+      <div style="margin-top:6px;font-size:10px;line-height:1.5;color:#8f8672">El mixer es la utilidad integrada del proyecto: al correr el juego localmente, abrí la ruta <b>/sound-mixer</b> del proyecto (o esta misma página como <b>index.html#/sound-mixer</b>) en otra pestaña y editá ahí — con «Aplicar en vivo» activado, cada cambio se escucha en el juego al momento, sin recompilar.</div>
+    </section>
+    <section>
+      <h3>Probar en vivo, sin recompilar</h3>
+      <label for="mixerFile">Cargar el JSON exportado desde el banco (o un mixer-db.json nuevo) y aplicarlo en esta sesión</label>
+      <input type="file" id="mixerFile" accept=".json,application/json" style="width:100%;color:#bdb49e;font-size:11px"/>
+      <label for="mixerEndpoint">O leer directo desde una URL (endpoint del mixer)</label>
+      <input type="text" id="mixerEndpoint" placeholder="https://…" autocomplete="off" spellcheck="false" style="width:100%;background:#1d1a15;color:#f3ead2;border:1px solid rgba(232,226,212,.25);border-radius:4px;padding:5px 6px;font-size:11px"/>
+      <button class="tog" id="mixerProbe" type="button" style="width:100%;margin-top:6px">Probar endpoint…</button>
+      <div style="margin-top:7px;font-size:10px;line-height:1.5;color:#8f8672">La base manda sobre el banco integrado: volumen de cada selección, qué sonidos quedan fuera, los eventos (qué sonido suena en cada evento del motor y cuáles están apagados) y la mezcla primaria del compositor (capas de derrape y rodadura). Integrar una mezcla nueva = reemplazar el archivo de la base; ningún código se toca. El audio de un sonido nuevo no viaja en la base: ese archivo sigue haciendo falta en el juego.</div>
+    </section>
+  </div>
+</section>
+
 <div id="panelControls" class="plate catPanel" style="display:none">
   <h2>CONTROLES</h2>
   <button class="panelClose" type="button" title="Cerrar panel" aria-label="Cerrar panel">×</button>
@@ -380,7 +470,8 @@
   <button class="actBtn" id="btnReset"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.3L3 8"/><path d="M3 3v5h5"/></svg>Reiniciar en la salida (R)</button>
   <button class="actBtn" id="btnClearRuts">Limpiar surcos del terreno</button>
   <button class="actBtn" id="btnMute"><svg class="ic ic-vol" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg><svg class="ic ic-vol-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg><span class="lbl">Sonido: activado</span></button>
-  <div style="margin-top:8px;font-size:10px;color:#8f8672">Modelos: <a href="https://vinish.dev/free-3d-models/low-poly-cars" target="_blank" rel="noopener" style="color:#ffb454">vinish.dev</a> (CC BY 4.0) · Fórmula: «Formula Racer» de <a href="https://vinish.dev/free-3d-models/racing" target="_blank" rel="noopener" style="color:#ffb454">vinish.dev</a> (CC BY 4.0) · Texturas: Poly Haven (CC0) · Pista Laguna: asfalto <a href="https://polyhaven.com/a/asphalt_track" target="_blank" rel="noopener" style="color:#ffb454">Asphalt Track, Dimitrios Savva</a> y pasto <a href="https://polyhaven.com/a/grass_ground" target="_blank" rel="noopener" style="color:#ffb454">Grass Ground, Charlotte Baglioni</a> (CC0) · Pianos 3D: <a href="https://3dassets.dev/assets/grand-prix-circuit-and-open-wheel-straight-kerb-54fe27ad" target="_blank" rel="noopener" style="color:#ffb454">3DAssets.dev</a> (CC0) · Fotos motor/bajos: Roach350 (CC0) y Agravain (CC BY-SA 3.0), Wikimedia · Audio: Freesound (CC0) · <a href="https://freesound.org/people/Ears68/sounds/150337/" target="_blank" rel="noopener">F1, Ears68</a> · <a href="https://freesound.org/people/PauliusI/sounds/346299/" target="_blank" rel="noopener">Choque, PauliusI</a> · Contorno de Laguna Seca adaptado del <a href="https://commons.wikimedia.org/wiki/File:Laguna_Seca.svg">plano de Will Pittenger</a> vía pixelsonly-racing-circuits. Contorno adaptado bajo <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a> · Rocas: Link-Boy, InMotionAudio, iwanPlays (CC0, Freesound)</div>
+  <button class="actBtn" id="btnHorn" type="button" aria-label="Bocina (tecla B)"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10v4h4l5 5V5L7 10H3z"/><path d="M16 9a4 4 0 0 1 0 6"/><path d="M18.5 6.5a8 8 0 0 1 0 11"/></svg><span class="lbl">Bocina (B)</span></button>
+  <div style="margin-top:8px;font-size:10px;color:#8f8672">Modelos: <a href="https://vinish.dev/free-3d-models/low-poly-cars" target="_blank" rel="noopener" style="color:#ffb454">vinish.dev</a> (CC BY 4.0) · Fórmula: «Formula Racer» de <a href="https://vinish.dev/free-3d-models/racing" target="_blank" rel="noopener" style="color:#ffb454">vinish.dev</a> (CC BY 4.0) · Texturas: Poly Haven (CC0) · Pista Laguna: asfalto <a href="https://polyhaven.com/a/asphalt_track" target="_blank" rel="noopener" style="color:#ffb454">Asphalt Track, Dimitrios Savva</a> y pasto <a href="https://polyhaven.com/a/grass_ground" target="_blank" rel="noopener" style="color:#ffb454">Grass Ground, Charlotte Baglioni</a> (CC0) · Pianos 3D: <a href="https://3dassets.dev/assets/grand-prix-circuit-and-open-wheel-straight-kerb-54fe27ad" target="_blank" rel="noopener" style="color:#ffb454">3DAssets.dev</a> (CC0) · Fotos motor/bajos: Roach350 (CC0) y Agravain (CC BY-SA 3.0), Wikimedia · Audio: Freesound (CC0) · <a href="https://freesound.org/people/Ears68/sounds/150337/" target="_blank" rel="noopener">F1, Ears68</a> · <a href="https://freesound.org/people/PauliusI/sounds/346299/" target="_blank" rel="noopener">Choque, PauliusI</a> · Banco de sonidos elegido por el jugador (Freesound): Nox_Sound, ibirdfilm, kyles, Hanbaal, DeVern, CogFireStudios, jasonLON, unfa, mandymatz, _stubb, leonelmail, ahill86, bengomori, audible-edge, TRP, orlandorizo, Irmsch, marcelweiss y SoundDesignForYou (CC0); con atribución (CC BY): <a href="https://freesound.org/s/44767" target="_blank" rel="noopener">arranque F1, rfhache</a>, <a href="https://freesound.org/people/CGEffex/sounds/99960/" target="_blank" rel="noopener">choque con vidrio, CGEffex</a>, <a href="https://freesound.org/people/Benboncan/sounds/103632/" target="_blank" rel="noopener">clang fuerte, Benboncan</a>, <a href="https://freesound.org/people/DWOBoyle/sounds/136971/" target="_blank" rel="noopener">lluvia fuerte, DWOBoyle</a>, <a href="https://freesound.org/people/Halleck/sounds/121658/" target="_blank" rel="noopener">crash metálico, Halleck</a>, <a href="https://freesound.org/people/theshaggyfreak/sounds/276271/" target="_blank" rel="noopener">portazo, theshaggyfreak</a>, <a href="https://freesound.org/people/omnisounddesign/sounds/336847/" target="_blank" rel="noopener">pasada por grava y barro, omnisounddesign</a>, <a href="https://freesound.org/s/454687" target="_blank" rel="noopener">derrape fuerte, YleArkisto</a>, <a href="https://freesound.org/s/369486" target="_blank" rel="noopener">acelerón V8 Lotus, jimmygu3</a> · Contorno de Laguna Seca adaptado del <a href="https://commons.wikimedia.org/wiki/File:Laguna_Seca.svg">plano de Will Pittenger</a> vía pixelsonly-racing-circuits. Contorno adaptado bajo <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a> · Rocas: Link-Boy, InMotionAudio, iwanPlays (CC0, Freesound)</div>
 </div>
 
 <div id="gauge" class="plate">
@@ -398,7 +489,7 @@
 <div id="help" class="plate" style="display:none">
   <div id="helpGrip">⠿ AYUDA</div>
   <button class="panelClose" type="button" title="Cerrar panel" aria-label="Cerrar panel">×</button>
-  <b>W A S D / flechas</b> conducir · <b>Espacio</b> freno de mano (traseras: derrapes) · <b>Shift</b> reductora · <b>L</b> bloqueo · <b>C</b> cámara · <b>R</b> reset<br>
+  <b>W A S D / flechas</b> conducir · <b>Espacio</b> freno de mano (traseras: derrapes) · <b>Shift</b> reductora · <b>L</b> bloqueo · <b>C</b> cámara · <b>R</b> reset · <b>B</b> bocina<br>
   Palanca: <b>M</b> automático/manual · <b>E</b> subir marcha · <b>Q</b> bajar marcha (en manual).<br>
   Cámara lenta: <b>T</b> activa / desactiva el modo; la velocidad (0,05× a 1,00×) se regula en su panel, abrible desde el menú ☰.<br>
   Tiempo (grabadora): el juego graba continuamente los últimos <b>90 s</b> de simulación, pero el retroceso está limitado a <b>30 s</b> desde el presente: la arena del reloj se vacía al retroceder y se llena al avanzar, y si se vacía la regresión se detiene. El freno de mano táctil también hace de <b>play</b> pausado en un punto del tiempo, igual que ACELERAR y FRENO. <b>P</b> o el botón de pausa congela el instante. En escritorio, además: <b>K</b> pausa/play, <b>J</b> mantener para rebobinar, <b>L</b> mantener para avanzar (en vivo, <b>L</b> sigue siendo el bloqueo) y <b>H</b> cicla la cámara lenta (0,50× → 0,25× → 1×); al usar cualquiera de estas teclas aparece el panel TIEMPO · GRABADORA, y pausado — también en un punto del pasado — pisar <b>W / S</b> o <b>↑ / ↓</b> reanuda en vivo desde ese punto, igual que los pedales táctiles. <b>Rebobinar es mantener apretado</b> (o la tecla <b>,</b>): mientras lo mantenés, la historia grabada se reproduce hacia atrás en tiempo real — coche, rocas, surcos, daños, agua, olas y hasta las salpicaduras y el humo vuelven a como estaban — y <b>al soltar queda en pausa en ese punto</b>: vos controlás cuánto rebobinás con el tiempo que lo mantenés apretado. <b>Avanzar</b> (o la tecla <b>.</b>) es igual, mantener apretado, y <b>solo si rebobinaste</b>: recorre lo grabado hacia adelante y al soltar pausa en ese punto; <b>nunca acelera</b> el presente, y al llegar al presente <b>queda en pausa</b> — mantenerlo apretado de más no despausa el juego por accidente. Y <b>play</b> (el botón de pausa muestra el triángulo de play cuando está pausado) hace otra cosa: <b>reanuda la simulación EN VIVO desde ese punto exacto de la historia</b> — el juego continúa desde ahí, con el mundo tal como estaba en ese momento, y el futuro grabado más allá de ese punto <b>se sobrescribe</b> a medida que jugás; esa es la gracia de volver en el tiempo. Atajo: pausado en un punto del tiempo, pisar el pedal <b>ACELERAR</b> o el de <b>FRENO</b> también reanuda en vivo desde ese instante, igual que play, y la órbita de controles de tiempo se pliega sola. Al mantener rebobinar o avanzar el recorrido <b>arranca lento y acelera progresivamente</b> mientras lo mantenés (hasta 6×), para ubicarte con precisión sin saltos bruscos. En la botonera móvil todo esto vive bajo el botón de tiempo (el <b>reloj de arena</b>): lo presionás y los controles <b>orbitan a su alrededor</b> con una animación — rebobinar, pausa/play, avanzar y la <b>cámara lenta</b>, que al presionarla alterna entre <b>0,50×</b>, <b>0,25×</b> y <b>1×</b> mostrando siempre la velocidad activa — en un arco sobre la botonera que no tapa el freno de mano ni los pedales; se pueden tocar también con el coche en marcha, con toque largo incluido. Mientras estás en el pasado los pedales no manejan el coche, porque lo que se ve es la grabación — pero pisar ACELERAR o FRENO despausa en vivo desde ese punto, como dice el atajo de arriba.<br>
@@ -410,6 +501,7 @@
   Las rocas son cuerpos con peso también contra el suelo: una roca pesada <b>se hunde en el barro o la arena</b> bajo su propio peso y deja su poza marcada, una caída fuerte <b>abre un cráter</b> según su masa y la velocidad del golpe (en suelo duro rebota un poco en vez de clavarse), y entre ellas chocan y se apoyan como cuerpos sólidos.<br>
   La física es <b>global</b>: las rocas, los conos, los carteles, las piezas desprendidas y el auto chocan y se apoyan con las mismas reglas de impulso y fricción. Una roca posada sobre el auto <b>carga la suspensión</b> con su peso. El auto puede llevarla si acelera suavemente, y la roca puede deslizarse y caer si cede el agarre.<br>
   Caídas: aterrizar de una caída alta puede <b>dañar el amortiguador</b> de la rueda que recibe el golpe (esa esquina queda blanda, rebotona y más baja), y una caída muy severa daña la suspensión completa y los bajos. El daño se ve en el aviso de daños y en la telemetría por rueda; se repara con el botón Reparar.<br>
+  Prueba de impactos: el panel <b>Prueba de impactos</b> del menú ☰ suelta el coche desde 0,5 / 2 / 5 m y lo estrella contra una roca a 20 / 60 / 120 km/h, y muestra la medición del golpe (tipo, material, velocidad, energía, severidad y cuánto sonó de cada capa: grave, suspensión, metal, chapa, choque, vidrio). El sonido de impacto ya no salta por niveles: la intensidad regula volumen y tono de forma continua, y un aterrizaje suena a suspensión y neumáticos — la chapa solo entra si la caída es extrema, y el choque grande con vidrio queda para roca y muro de verdad. Los deslizadores del panel ajustan esa mezcla en vivo.<br>
   Motor: si el daño global es severo (integridad media ≤ 40 %) o el frente queda destruido (≤ 8 %), el <b>motor muere</b>: sin potencia, el acelerador no responde y las rpm caen a cero — el auto solo rueda o lo mueven — hasta reparar con el botón Reparar. Las <b>rocas suenan</b>: golpe según la energía del impacto y rodadura continua mientras ruedan en contacto.<br>
   Paredes y taludes: una pendiente de hasta <b>50°</b> se monta rodando; más empinada es una <b>pared</b> y el contacto se resuelve con la normal real de la cara y la resistencia del suelo — si el suelo cede, se excava y la pared se rompe; si aguanta más que la chapa, la carrocería se abolla. El neumático que gira araña la cara y puede trepar si hay agarre y par. Al este del camino central hay <b>taludes de prueba</b>: tierra 25° y 40°, pared de tierra y pared de barro de 70°.<br>Chasis contra el suelo: los puntos de contacto de la carrocería se <b>miden del modelo cargado</b> (su piso real, sus extremos y su techo), igual para todos los vehículos: la panza se apoya sobre su superficie verdadera y no atraviesa el suelo — en suelo duro el apoyo rígido entra casi al contacto porque el material no cede; en suelo blando la panza sí puede hundirse y labrar hasta donde aguanta el material, y ahí el auto se atasca apoyado en la panza.<br>Zonas: <b style="color:#c9a06a">arena →</b> este · <b style="color:#8a6a48">barro →</b> oeste en 3 niveles (liviano al sur, medio, profundo al norte) · <b style="color:#5ec8e6">río ↓</b> al norte, con orillas de barro húmedo · <b>saltos</b> al fondo para probar la suspensión.<br><b style="color:#d7dcde">Pista de cemento</b>: un anillo que rodea todo el escenario, con niveles — sur a ras de suelo (0 m), este a 0,9 m, oeste a 1,8 m y norte a 2,7 m — unidos por rampas en las esquinas; agarre alto y sin deformación, y cruza el río por calzadas elevadas.<br>
   <b style="color:#d7dcde">Pista de velocidad</b>: pegada al este del mapa hay una recta enorme de cemento — unos 760 m de largo por 110 m de ancho — para probar los vehículos a máxima marcha. Se llega <b>manejando</b>: salí por la <b>puerta de la berma este</b> (el hueco entre las dos bermas, señalado con el cartel «VELOCIDAD» y dos conos), cruzá la franja de empalme que baja suave hasta la losa y acelerá. Es el mismo cemento de la pista perimetral: agarre alto (μ 0,92), sin deformación ni agua, con líneas de borde pintadas; a los costados hay hombros de grava y al final de la recta el borde del mundo frena como en la berma.<br>
@@ -537,6 +629,10 @@ window.addEventListener('error',function(e){var b=document.getElementById('errBo
 <script>__bootProgress(0.89,'Estado físico')</script>
 <script src="assets/js/10-engine-audio.js"></script>
 <script src="assets/js/10-audio.js"></script>
+<script src="assets/js/10-sfx.js"></script>
+<script src="assets/js/10-mixer-live.js"></script>
+<script src="assets/js/10-impact.js"></script>
+<script src="assets/js/10-sound-now.js"></script>
 <script>__bootProgress(0.92,'Audio')</script>
 <script src="assets/js/11-physics.js"></script>
 <script>__bootProgress(0.95,'Física y terramecánica')</script>
