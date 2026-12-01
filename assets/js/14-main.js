@@ -371,7 +371,7 @@ function animate(){
           const started=performance.now();dvrCapture();detailCost+=performance.now()-started;
         }
         // Limitar recuperación de tiempo tras un bloqueo sin cambiar el paso de la simulación.
-        if(++steps>=(behind?1:4)&&physAcc>=PHYS_DT&&performance.now()-physicsStart>(compactRender?8:12)){
+        if(++steps>=(behind?1:4)&&physAcc>=PHYS_DT&&performance.now()-physicsStart>12){
           physAcc=Math.min(physAcc,6*PHYS_DT);
           capped=true;break;
         }

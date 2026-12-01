@@ -28,7 +28,12 @@ const engineAudio=(()=>{
     src.buffer=buffer;rev.buffer=auRevBuf(buffer);src.loop=rev.loop=true;
     src.connect(f);rev.connect(r);src.start();rev.start();
     const mix={f,r};auDirVoices.push(mix);
-    target.layers.push({config,buffer,gain,src,rev,mix,weight:0});
+    /* Capas con archivo del banco (fs-<id>.mp3): su selección del
+       mixer manda en vivo — volumen e interruptor (v131,
+       10-mixer-live). Las grabaciones .wav propias no tienen
+       selección y quedan con ganancia 1. */
+    const fm=/fs-(\d+)\.mp3/.exec(config.path||'');
+    target.layers.push({config,buffer,gain,src,rev,mix,weight:0,fs:fm?+fm[1]:0});
   }
   function select(profile){
     if(!audioCtx||voice?.profile===profile)return;
@@ -66,7 +71,8 @@ const engineAudio=(()=>{
       const pitch=clamp(rpm/layer.config.rpm,.13,8)*rate;
       layer.src.playbackRate.setTargetAtTime(pitch,t,.022);
       layer.rev.playbackRate.setTargetAtTime(pitch,t,.022);
-      layer.gain.gain.setTargetAtTime(nearest?(layer===nearest?1:0):Math.sqrt(layer.weight/total),t,.045);
+      const mg=layer.fs&&typeof mixerEntryGain==='function'?mixerEntryGain({fs:layer.fs}):1;
+      layer.gain.gain.setTargetAtTime((nearest?(layer===nearest?1:0):Math.sqrt(layer.weight/total))*mg,t,.045);
     }
     const race=voice.profile.race;
     const cutoff=(race?1450:1850)+3800*speed+3600*load+1250*overrun;

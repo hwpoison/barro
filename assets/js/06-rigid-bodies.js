@@ -330,7 +330,7 @@ function bodyGroundImpact(o,vImp,p,work){
   if(o.kind==='rock'&&typeof playRockImpact==='function')playRockImpact(clamp(vImp,1.2,11),o.mass,car.pos.distanceTo(p));
   else if(o.mass>=60){
     const distance=car.pos.distanceTo(p);
-    if(distance<48)playImpactSound(vImp,work,distance);
+    if(distance<48)playImpactSound(vImp,work,distance,'ground','body');
   }
 }
 

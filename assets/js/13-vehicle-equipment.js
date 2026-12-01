@@ -4,7 +4,8 @@
 const vehicleEquipmentPanel=$('panelEquipment');
 const vehicleEquipmentButtons=[
   {id:'equipmentIgnition',state:()=>car.ignition,action:()=>{
-    if(car.ignition||!car.engineDead&&!car.drowned){car.ignition=!car.ignition;car.asleep=false;car.restT=0;}
+    if(car.ignition||!car.engineDead&&!car.drowned){car.ignition=!car.ignition;car.asleep=false;car.restT=0;
+      if(car.ignition&&specKey==='f1'&&typeof sfxPlay==='function')sfxPlay('f1Start',{gain:1});} // arranque del V8 elegido por Guille (10-sfx)
   }},
   {id:'equipmentLow',available:()=>spec.equipment?.lamps?.head!=null,state:()=>car.beam===1,action:()=>{car.beam=car.beam===1?0:1;}},
   {id:'equipmentHigh',available:()=>spec.equipment?.lamps?.head!=null,state:()=>car.beam===2,action:()=>{car.beam=car.beam===2?0:2;}},

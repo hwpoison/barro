@@ -499,7 +499,7 @@ function fitPanelScroll(el,top){
   el.style.setProperty('--panel-scroll-height',Math.max(84,innerHeight-top-78)+'px');
 }
 stackCatPanels();
-const PANEL_IDS=['telemetry','help','panelVehicle','panelEquipment','panelParts','panelWeather','panelTire','panelDrive','panelDiff','panelGearbox','panelControls','panelSlowmo','panelTime','panelLocations','panelSituations','perfBox','terrainBox','driverMap'];
+const PANEL_IDS=['telemetry','help','panelVehicle','panelEquipment','panelParts','panelWeather','panelTire','panelDrive','panelDiff','panelGearbox','panelControls','panelSlowmo','panelTime','panelLocations','panelSituations','panelImpact','panelMixer','perfBox','terrainBox','driverMap'];
 function setPanelShown(id,show){
   const el=$(id);if(!el)return;
   el.style.display=show?'block':'none';
@@ -560,6 +560,7 @@ function showTimePanel(){
       if(show&&b.dataset.panel==='panelEquipment')updateVehicleEquipmentPanel();
       if(show&&b.dataset.panel==='panelWeather')updateWeatherPanel(true);
       if(show&&b.dataset.panel==='panelParts')updatePartsPanel(0,true);
+      if(show&&b.dataset.panel==='panelMixer'&&typeof mixerLiveRender==='function')mixerLiveRender();
       setOpen(false);
     };
   });

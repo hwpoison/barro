@@ -313,7 +313,13 @@ function physicsStep(dt){
              0.25 s window, keeps it to one thud per landing). */
           if(simTime-(car._lastLandSnd===undefined?-9:car._lastLandSnd)>0.25){
             car._lastLandSnd=simTime;
-            if(typeof playImpactSound==='function')playImpactSound(clamp(s,2.5,11));
+            /* MATRIZ DE IMPACTOS (10-impact): el aterrizaje suena
+               como aterrizaje — suspensión + thud, chapa solo si
+               la caída es extrema — y NO como el choque genérico
+               por niveles que sonaba antes (una caída alta caía
+               en el nivel «choque fuerte» y sonaba a muro). */
+            if(typeof impactLanding==='function')impactLanding(s,terr);
+            else if(typeof playImpactSound==='function')playImpactSound(clamp(s,2.5,11));
           }
         }
       }

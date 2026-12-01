@@ -66,6 +66,46 @@ let churnRevSrc=null, churnFwdGain=null, churnRevGain=null; // churn de agua: id
 let mudRevSrc=null, mudFwdGain=null, mudRevGain=null; // squelch de barro: idem
 let rockRevSrc=null, rockFwdGain=null, rockRevGain=null; // rodadura de rocas: idem
 let ambForestGain=null; // ganancia del loop de bosque (para fundirlo durante el recorrido)
+/* COHERENCIA DEL AMBIENTE (pedido de Guille: «si es de noche se
+   escuchan los pájaros cantar»): el loop de bosque ES canto de
+   pájaros diurnos, y su ley vieja lo fijaba a 0,05 sin mirar la
+   hora — sonaba igual a mediodía que a las 3 de la mañana. Ahora
+   TODO el ambiente pasa por las condiciones reales de la
+   simulación, leídas cada cuadro de las mismas fuentes que la
+   imagen (weather.sun de 03-weather sale de la hora solar;
+   weather.rain / weather.effectiveWind del clima vigente):
+   - ambDayFactor(): 0 de noche cerrada, 1 con el sol ya arriba,
+     con la franja del crepúsculo en el medio (el sol cruza el
+     horizonte con sun.y = 0 hacia las ~04:45 y ~19:15; el canto
+     amanece un poco antes, como el coro del alba real, y se
+     apaga al caer la tarde). En el recorrido del DVR la hora se
+     restaura con la grabación, así que el ambiente suena como
+     sonaba en ese instante de la historia.
+   - Los pájaros además se refugian: con lluvia presente cantan
+     mucho menos y con temporal casi nada, y el viento fuerte
+     también los tapa. De noche no queda silencio muerto: siguen
+     el viento y el río, que no dependen de la luz.
+   - El viento (las DOS voces: el loop ambient-wind de este
+     módulo y el «Viento suave» del banco en 10-sfx) tenía piso
+     constante: sonaba brisa en calma absoluta, quieto y sin
+     viento del clima. Ahora ambas voces nacen de cero y crecen
+     con el viento real (el del clima o el aire del avance). */
+function ambDayFactor(){
+  if(typeof weather==='undefined'||!weather||!weather.sun)return 1;
+  return sstep(-0.07,0.16,weather.sun.y);
+}
+/* Gancho de verificación (sonda/arnés): el estado de coherencia
+   del ambiente tal como lo está calculando la ley en vivo. */
+window.__ambience=()=>({
+  hour:(typeof weather!=='undefined'&&weather)?weather.hour:null,
+  sunY:(typeof weather!=='undefined'&&weather&&weather.sun)?weather.sun.y:null,
+  day:ambDayFactor(),
+  rain:(typeof weather!=='undefined'&&weather)?weather.rain:0,
+  wind:(typeof weather!=='undefined'&&weather)?weather.effectiveWind:0,
+  forest:ambForestGain?ambForestGain.gain.value:null,
+  windAmb:ambWindGain?ambWindGain.gain.value:null,
+  river:ambRiverGain?ambRiverGain.gain.value:null
+});
 /* Pase GENERAL DVR-3 (ver cabecera): registro direccional de
    loops, caché de buffers invertidos y bitácora de eventos de
    disparo — el mecanismo ÚNICO del sonido en el viaje en el
@@ -272,8 +312,14 @@ function eventSample(key){
   return eventBuffers.get(path);
 }
 function isCockpitView(){ return camMode===3&&!orbit.on&&!noclip.on; }
-function playImpactSound(speed,work=.5*vehicleMass()*speed*speed,distance=0){
+function playImpactSound(speed,work=.5*vehicleMass()*speed*speed,distance=0,mat,kind){
   if(!audioCtx||work<=0)return;
+  /* MATRIZ DE IMPACTOS (10-impact): la mezcla la decide la matriz
+     por tipo y material con intensidad continua. El llamador puede
+     declarar mat/kind; sin declaración se asume choque contra
+     suelo, el caso genérico de siempre. El código por escalones
+     de abajo queda SOLO como respaldo si la matriz no cargó. */
+  if(typeof impactMix==='function'){ impactMix(speed,work,kind||'crash',mat||'ground',distance||0); return; }
   // La energía normal del contacto gobierna el volumen. La velocidad distingue roce de choque.
   const severity=Math.max(sstep(2.5,10,speed),sstep(3500,45000,work));
   const gain=(.09+.59*sstep(250,45000,work))*(spec.audio?.impact??1)/(1+distance*.16);
@@ -281,9 +327,31 @@ function playImpactSound(speed,work=.5*vehicleMass()*speed*speed,distance=0){
   const heavy=eventSample('impactHeavy')||(distance===0&&isCockpitView()?crashInteriorBuf||crashExteriorBuf:crashExteriorBuf||crashInteriorBuf);
   if(light&&(!heavy||severity<.999))auOneShot(light,gain*Math.sqrt(heavy?1-severity:1),1.07-.15*severity);
   if(heavy&&(!light||severity>.001))auOneShot(heavy,gain*Math.sqrt(light?severity:1),1.04-.12*severity);
+  /* Capas del banco elegido por Guille (10-sfx): el choque se viste
+     por severidad — golpe de carrocería en lo medio, clang fuerte en
+     lo serio, choque en capas y vidrio en lo peor. El clang LIGERO
+     (fs-842171) obedece la nota de Guille: solo golpes muy pero muy
+     ligeros (severidad < 0,10) y con la ganancia capada a 0,14. */
+  if(typeof sfxPlay==='function'){
+    /* Con variantes cargadas (v125) cada capa rota entre todas las
+       elecciones de Guille para ese comportamiento. */
+    const P=(n,o)=>(typeof sfxPlayPool==='function')?sfxPlayPool(n,o):sfxPlay(n,o);
+    if(severity>=0.88){ P('crashHeavy',{gain:gain*0.9,rate:1.02-0.1*severity}); sfxPlay('crashGlass',{gain:gain*0.8}); P('glassBreak',{gain:gain*0.55,rate:0.95+Math.random()*0.1}); }
+    else if(severity>=0.72)P('crashHeavy',{gain:gain*0.9,rate:1.02-0.1*severity});
+    else if(severity>=0.45)P('metalHeavy',{gain:gain*0.5});
+    else if(severity>=0.16)P('bodyThud',{gain:gain*0.55});
+    else if(severity<0.10)P('metalLight',{gain:Math.min(gain*0.5,0.14)});
+  }
 }
 function playMetalCrash(g=.5){
   auOneShot(eventSample('chassisBreak')||crashMetalBuf,Math.min(g,.38),.96);
+  /* Doblado de chapa del banco elegido: el doblez corto acompaña
+     cada desprendimiento y el largo (recorte 7,05–8 s) solo cuando
+     el golpe que suelta la pieza es serio. */
+  if(typeof sfxPlay==='function'){
+    sfxPlay('bendShort',{gain:Math.min(g,0.5)});
+    if(g>=0.5)sfxPlay('bendLong',{gain:Math.min(g*0.8,0.45)});
+  }
 }
 /* Golpe de ROCA (one-shot CC0): lo llaman 06-damage con la
    velocidad de acercamiento real del contacto, la masa real de la
@@ -444,7 +512,7 @@ function initAudio(){
     masterGain.connect(timeGate); timeGate.connect(audioCtx.destination);
     auDecode('assets/audio/mud-splash-hq.mp3').then(b=>{ splashBuf=b; startChurn(b); })
       .catch(()=>auDecode('assets/audio/mud-splash-lq.mp3').then(b=>{ splashBuf=b; startChurn(b); }).catch(()=>{}));
-    auDecode('assets/audio/ambient-forest.ogg').then(b=>{ ambForestGain=auLoop(b,0.05); }).catch(()=>{});
+    auDecode('assets/audio/ambient-forest.ogg').then(b=>{ ambForestGain=auLoop(b,0); }).catch(()=>{}); // arranca mudo: la ley de updateAudio lo sube solo si es de día (si no, al cargar de noche se oía un soplo de pájaros antes del primer cuadro)
     auDecode('assets/audio/ambient-wind.ogg').then(b=>{ ambWindGain=auLoop(b,0.03); }).catch(()=>{});
     auDecode('assets/audio/ambient-river.ogg').then(b=>{ ambRiverGain=auLoop(b,0.0); }).catch(()=>{});
     auDecode('assets/audio/recorded-car-tap.wav').then(b=>{ hitLightBuf=b; }).catch(()=>{});
@@ -458,6 +526,7 @@ function initAudio(){
     auDecode('assets/audio/rock-roll-loop.mp3').then(b=>{ startRockRoll(b); }).catch(()=>{});
     startTyreLoops(); // generated in code (see makeRollNoiseBuffer): no decode, no file
     engineAudio.select(spec.audio);
+    if(typeof sfxInit==='function')sfxInit(); // banco de efectos elegidos (10-sfx): carga sus disparos y loops
   }catch(e){}
 }
 /* Arranque del audio con el primer gesto — EN FASE DE CAPTURA
@@ -690,10 +759,25 @@ function updateAudio(dt){
      voz invertida registrada, y su dirección la funde revMix
      como la de todo loop; el río sigue la posición restaurada
      del coche, así que en la grabación suena donde sonaba). */
-  if(ambForestGain)ambForestGain.gain.setTargetAtTime(0.05,t,0.4);
+  /* Pájaros del bosque: SOLO con luz (ver ambDayFactor en la
+     cabecera), atenuados cuando la lluvia los refugia y cuando
+     el viento fuerte los tapa. Fundido lento (0,8 s): el canto
+     amanece y anochece de forma gradual, sin escalón. */
+  if(ambForestGain){
+    const birds=0.05*ambDayFactor()
+      *(1-0.85*sstep(0.25,1.2,weather.rain||0))
+      *(1-0.70*sstep(9,22,weather.effectiveWind||0));
+    ambForestGain.gain.setTargetAtTime(birds,t,0.8);
+  }
   if(ambWindGain){
-    const airflow=sstep(8,72,Math.hypot(car.vel.x-weather.wind.x,car.vel.z-weather.wind.z))*(race&&cockpit?.13:.072);
-    ambWindGain.gain.setTargetAtTime(0.027+0.011*Math.sin(audioT*.23)+0.007*Math.sin(audioT*.071+1.7)+airflow+.065*sstep(1,20,weather.wind.length()),t,.22);
+    const relWind=Math.hypot(car.vel.x-weather.wind.x,car.vel.z-weather.wind.z);
+    const airflow=sstep(8,72,relWind)*(race&&cockpit?.13:.072);
+    /* La «respiración» del viento ya no es un piso: se multiplica
+       por la brisa real (viento del clima o aire del avance), así
+       en calma absoluta — coche quieto, viento en cero — el
+       ambiente queda en silencio en vez de soplar de la nada. */
+    const breeze=sstep(0.2,2.5,Math.max(weather.effectiveWind||0,relWind*0.6));
+    ambWindGain.gain.setTargetAtTime((0.027+0.011*Math.sin(audioT*.23)+0.007*Math.sin(audioT*.071+1.7))*breeze+airflow+.065*sstep(1,20,weather.wind.length()),t,.22);
   }
   if(ambRiverGain){
     const z=car.pos.z, dz=z<RIVER.z0?RIVER.z0-z:z>RIVER.z1?z-RIVER.z1:0;
@@ -740,7 +824,11 @@ function updateAudio(dt){
   /* One-shot only for the plunge into water, softened: starts past
      the sample's onset transient and the gain is capped. */
   if(splashCooldown<=0&&inWater&&!prevAnyWater){
-    auOneShot(splashBuf,clamp(0.18+spd*0.06,0.18,0.45),0.95+Math.random()*0.1,0.07);
+    /* Salpicaduras elegidas por Guille (fs-563021 y sus dos
+       variantes de la v125, rotando); si ninguna cargó, suena la
+       de siempre. */
+    if(!(typeof sfxPlay==='function'&&((typeof sfxPlayPool==='function')?sfxPlayPool('waterSplash',{gain:clamp(0.22+spd*0.05,0.22,0.55),rate:0.95+Math.random()*0.1}):sfxPlay('waterSplash',{gain:clamp(0.22+spd*0.05,0.22,0.55),rate:0.95+Math.random()*0.1}))))
+      auOneShot(splashBuf,clamp(0.18+spd*0.06,0.18,0.45),0.95+Math.random()*0.1,0.07);
     splashCooldown=0.5;
   }
   prevAnyWater=inWater;
@@ -840,5 +928,8 @@ function updateAudio(dt){
     if(rockRevSrc)rockRevSrc.playbackRate.setTargetAtTime(rockRate,t,0.25);
     if(rockRollFilter)rockRollFilter.frequency.setTargetAtTime(430+roll*620,t,0.2);
   }
+  /* Banco elegido (10-sfx): la ley por cuadro de sus loops —
+     lluvia, viento, trueno, rodadura en grava y en barro. */
+  if(typeof sfxUpdate==='function')sfxUpdate(dt,t);
 }
 

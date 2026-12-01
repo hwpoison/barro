@@ -577,7 +577,7 @@ function soilBody(dt,supports){
     if(acc[z]<0.04)continue;
     const depth=acc[z]; acc[z]=0;
     yieldPanel(z,g.p,g.d,depth);
-    if(simTime-lastHit>0.18){ lastHit=simTime; playImpactSound(g.v,g.F*depth); if(g.mat)addScratch(_wp.copy(g.p).applyQuaternion(car.quat).add(car.pos),car.vel,g.v,g.mat); }
+    if(simTime-lastHit>0.18){ lastHit=simTime; playImpactSound(g.v,g.F*depth,0,g.mat||'ground'); if(g.mat)addScratch(_wp.copy(g.p).applyQuaternion(car.quat).add(car.pos),car.vel,g.v,g.mat); }
     mechanicalHit(g.p,g.v);
   }
 }

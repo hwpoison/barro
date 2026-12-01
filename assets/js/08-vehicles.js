@@ -10,17 +10,18 @@ const VEHICLES={
     spring:35000,damping:3400,travel:.24,color:0x428aa0,len:4.38,wid:2.70,bodyH:.83,cabin:true,hardware:{suspension:'wishbone',engineBay:'block'}},
 
   buggy:{equipment:{lamps:{head:'Headlight',tail:'Taillight'}},audio:{engineLayers:[
-      {path:'assets/audio/recorded-buggy-pull.wav',rpm:2672,band:[0,0,3500,5200]},
+      {path:'assets/audio/sfx/fs-178666.mp3',rpm:2500,band:[0,0,3500,5200]}, // go-kart elegido por Guille (recorte 5,06–34,97): Hanbaal (CC0), ver 10-sfx
       {path:'assets/audio/recorded-buggy-sport.wav',rpm:6050,band:[3500,5200,Infinity,Infinity]}
     ]},model:{file:'assets/models/rally.glb',radius:0.33,bumpTravel:0.14},structure:{skin:'alloy',frame:'steel',gauge:.00085,railWall:.0025,railHeight:.15},hardware:{suspension:'wishbone',engineBay:'block'},name:'Buggy',mass:780, engineTorque:210,redline:6800,wheelbase:2.45,track:1.55,radius:0.36,clearance:0.34,
     spring:26000,damping:2600,travel:0.42,color:0xe86a1e,len:3.5,wid:1.85,bodyH:0.55,cabin:false},
   suv:{equipment:{lamps:{head:'Headlight',tail:'Taillight',hazards:'Indicator'}},audio:{engineLayers:[
-      {path:'assets/audio/recorded-suv-idle.wav',rpm:695,band:[0,0,1350,2500]},
+      {path:'assets/audio/sfx/fs-522225.mp3',rpm:820,band:[0,0,1350,2500]}, // ralentí elegido por Guille: Peugeot 308 de Nox_Sound (CC0), ver 10-sfx
       {path:'assets/audio/recorded-suv-pull.wav',rpm:1622,band:[1350,2500,Infinity,Infinity]}
     ]},model:{file:'assets/models/suv.glb',radius:0.38,bumpTravel:0.11},structure:{skin:'steel',frame:'steel',gauge:.0011,railWall:.0035,railHeight:.18},hardware:{suspension:'axle',engineBay:'photo'},name:'SUV 4×4',mass:1950,engineTorque:420,redline:5600,wheelbase:2.80,track:1.62,radius:0.37,clearance:0.27,
     spring:42000,damping:3800,travel:0.30,color:0x2e6da4,len:4.3,wid:1.95,bodyH:0.72,cabin:true},
   truck:{equipment:{lamps:{head:'Headlight',tail:'Taillight'}},audio:{engineLayers:[
-      {path:'assets/audio/recorded-pickup-idle.wav',rpm:599,band:[0,0,1150,2200]},
+      {path:'assets/audio/sfx/fs-128160.mp3',rpm:620,band:[0,0,1150,2200]}, // diésel al ralentí elegido por Guille: ibirdfilm (CC0), ver 10-sfx
+      {path:'assets/audio/sfx/fs-637514.mp3',rpm:1500,band:[1000,1600,2300,3000]}, // diésel en régimen estable, el segundo elegido para el mismo comportamiento: kyles (CC0)
       {path:'assets/audio/recorded-pickup-pull.wav',rpm:1814,band:[1150,2200,Infinity,Infinity]}
     ]},model:{file:'assets/models/truck.glb',radius:0.4,bumpTravel:0.1},structure:{skin:'steel',frame:'steel',gauge:.0014,railWall:.0045,railHeight:.22},hardware:{suspension:'axle',engineBay:'photo',spare:true},name:'Camioneta cargada',mass:3400,engineTorque:640,redline:4200,wheelbase:3.20,track:1.70,radius:0.40,clearance:0.30,
     spring:68000,damping:5600,travel:0.26,color:0x707a4a,len:5.0,wid:2.05,bodyH:0.8,cabin:true,bed:true},

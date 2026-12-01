@@ -57,6 +57,9 @@ const _ncDir=V3(), _ncRight=V3(), _ncMove=V3(), _ncLook=V3();
 function setNoclip(on){
   if(on===noclip.on){ if(typeof syncNoclipUI==='function')syncNoclipUI(); return; }
   noclip.on=on;
+  /* Entrar o salir del vuelo libre es manipular la cámara (v121):
+     el auto-orientado espera 2 s nuevos al volver a la órbita. */
+  if(typeof cameraMotion!=='undefined')cameraMotion.orbitGrace=0;
   if(on){
     noclip.pos.copy(camera.position);
     camera.getWorldDirection(_ncDir);
@@ -133,6 +136,29 @@ function setOrbit(on,persist=true){
     orbit.yaw=Math.atan2(_tmp.x,_tmp.z);
   }
   if(persist&&changed)storeOrbitPreference();
+  /* Entrada en órbita (v119): después de guardar la preferida, el
+     deslizamiento siembra orbit.* desde la cámara actual para volver
+     a la cámara libre sin salto. Al entrar, la gracia del
+     auto-orientado siempre empieza de cero (antes dependía de que
+     pasara un cuadro con la órbita apagada). */
+  if(on&&changed){
+    if(typeof cameraMotion!=='undefined')cameraMotion.orbitGrace=0;
+    if(typeof beginOrbitEntryGlide==='function')beginOrbitEntryGlide();
+  }
+  /* Salida de órbita a persecución (v122): la persecución toma la
+     posición exacta de la órbita — distancia horizontal y altura —
+     así al volver a la persecución a mano (tecla O, botón de órbita
+     o de cámara) la cámara no cae a los valores del modo: conserva
+     el ángulo de altura y el zoom del usuario. El rumbo solo se
+     siembra si el auto-orientado no lo sembró ya en este cuadro
+     (chaseFresh): en la entrega, el rumbo es el suavizado hacia
+     atrás, no el preferido guardado. En la entrega esto re-siembra
+     distancia y altura con los mismos valores (idempotente). */
+  if(!on&&changed&&(camMode===0||camMode===1)&&!noclip.on&&typeof cameraMotion!=='undefined'){
+    cameraMotion.chaseDist=Math.cos(orbit.pitch)*orbit.dist;
+    cameraMotion.chaseHeight=Math.sin(orbit.pitch)*orbit.dist+.4;
+    if(!cameraMotion.chaseFresh)cameraMotion.chaseYaw=orbit.yaw;
+  }
   const b=$('btnOrbit');
   if(b){
     b.setAttribute('aria-pressed',String(on));
@@ -142,6 +168,13 @@ function setOrbit(on,persist=true){
   updateCamBtn();
 }
 const _pointers=new Map(); let _pinchD=0;
+/* Posición de apoyo de cada dedo (v119): la órbita solo se enciende
+   con un arrastre deliberado — el desplazamiento neto desde el apoyo
+   debe superar ORBIT_DRAG_SLOP. Un pulgar apoyado sobre el lienzo
+   (o un roce al pulsar un pedal, que cae fuera del botón de 64 px)
+   tiembla unos pocos píxeles, y antes bastaban 2 px de un solo
+   evento para encender la órbita "sola". */
+const _downPos=new Map(); const ORBIT_DRAG_SLOP=12;
 const _cv=renderer.domElement;
 /* ---- Vehicle grab with the mouse/touch — physical, by the point ----
    A press that lands ON the vehicle model (raycast against
@@ -198,7 +231,13 @@ function clampBodyGrabTarget(){
   t.y=clamp(t.y,ground+.15,ground+26);
 }
 _cv.addEventListener('pointerdown',e=>{
-  _pointers.set(e.pointerId,{x:e.clientX,y:e.clientY}); _cv.setPointerCapture(e.pointerId);
+  /* Apoyar el dedo en el lienzo es manipular la cámara (v121):
+     reinicia la gracia del auto-orientado al instante, aunque el
+     toque dure menos de un cuadro (la puerta por _pointers solo lo
+     ve si corre un cuadro con el dedo puesto). No toca orbitYawPref:
+     el yaw no cambió todavía y la preferida sigue válida. */
+  if(typeof cameraMotion!=='undefined')cameraMotion.orbitGrace=0;
+  _pointers.set(e.pointerId,{x:e.clientX,y:e.clientY}); _downPos.set(e.pointerId,{x:e.clientX,y:e.clientY}); _cv.setPointerCapture(e.pointerId);
   if(noclip.on&&_ncLookId===null)_ncLookId=e.pointerId; // el primer dedo en el escenario es el de MIRAR (el del pad nunca llega al canvas: es otro elemento)
   if(!noclip.on&&!carGrab.active&&!bodyGrab.body&&(e.button===undefined||e.button===0)&&vehMesh?.grp){
     _setRay(e);
@@ -249,11 +288,25 @@ _cv.addEventListener('pointermove',e=>{
     if(e.pointerId===_ncLookId){ noclip.yaw-=dx*0.0052; noclip.pitch=clamp(noclip.pitch-dy*0.0042,-1.45,1.45); }
     return;
   }
-  if(!orbit.on){ if(Math.abs(dx)+Math.abs(dy)>2&&(e.pointerType==='mouse'||_pointers.size===1)) setOrbit(true); else return; }
+  if(!orbit.on){
+    /* La órbita se enciende solo con un arrastre deliberado (v119):
+       desplazamiento neto desde el apoyo mayor que ORBIT_DRAG_SLOP.
+       Antes bastaban 2 px de un solo evento: un pulgar apoyado o un
+       roce al pulsar un pedal encendía la órbita "sola". */
+    const down=_downPos.get(e.pointerId);
+    const moved=down?Math.hypot(e.clientX-down.x,e.clientY-down.y):Infinity;
+    if(moved>ORBIT_DRAG_SLOP&&(e.pointerType==='mouse'||_pointers.size===1))setOrbit(true); else return;
+  }
   if(_pointers.size===1){
     orbit.yaw-=dx*.0055;
     orbit.pitch=clamp(orbit.pitch+dy*.004,.06,1.35);
     orbitAdjusted=true;
+    /* Cancelación síncrona (v121): el arrastre cancela al instante el
+       deslizamiento de entrada y la preferida guardada, sin esperar al
+       próximo cuadro — un arrastre más corto que un cuadro también
+       manda. (El chequeo por orbitAdjusted en 14-camera sigue como
+       respaldo.) */
+    if(typeof cameraMotion!=='undefined'){cameraMotion.orbitGlide=null;cameraMotion.orbitYawPref=null;}
   }
   else if(_pointers.size===2){
     const pts=[..._pointers.values()];
@@ -261,12 +314,13 @@ _cv.addEventListener('pointermove',e=>{
     if(_pinchD>0&&d>0){
       orbit.dist=clamp(orbit.dist*_pinchD/d,4.5,30);
       orbitAdjusted=true;
+      if(typeof cameraMotion!=='undefined'){cameraMotion.orbitGlide=null;cameraMotion.orbitYawPref=null;}
     }
     _pinchD=d;
   }
 });
 const _endPointer=e=>{
-  _pointers.delete(e.pointerId); if(_pointers.size<2)_pinchD=0;
+  _pointers.delete(e.pointerId); _downPos.delete(e.pointerId); if(_pointers.size<2)_pinchD=0;
   if(e.pointerId===_ncLookId){ // soltó el dedo de mirada: pasa el mando al siguiente puntero del canvas, si queda alguno
     _ncLookId=null;
     if(noclip.on&&_pointers.size)_ncLookId=_pointers.keys().next().value;
@@ -299,9 +353,27 @@ _cv.addEventListener('wheel',e=>{ e.preventDefault();
     camera.getWorldDirection(_grabN);
     bodyGrab.target.addScaledVector(_grabN,-Math.sign(e.deltaY)*1.1);clampBodyGrabTarget();return;
   }
+  /* La rueda es manipulación de la cámara (v121): reinicia la gracia
+     del auto-orientado y cancela un ajuste en curso al instante — el
+     zoom del usuario manda y el auto-orientado no pelea con él. Si
+     hay un ajuste en marcha, el yaw queda donde va (sin salto) y la
+     posición actual pasa a ser la preferencia, igual que al arrastrar. */
+  if(typeof cameraMotion!=='undefined'){cameraMotion.orbitGrace=0;cameraMotion.orbitYawPref=null;}
   if(!orbit.on)setOrbit(true);
-  orbit.dist=clamp(orbit.dist*(1+Math.sign(e.deltaY)*.09),4.5,30);
-  storeOrbitPreference();
+  const factor=1+Math.sign(e.deltaY)*.09;
+  const g=(typeof cameraMotion!=='undefined')?cameraMotion.orbitGlide:null;
+  if(g){
+    /* Zum durante el deslizamiento de entrada (v119): el zoom mueve
+       el destino, no la posición en vuelo — la cámara sigue
+       deslizando hasta la preferida con el nuevo zoom, y se guarda
+       el destino (no los valores en vuelo, que pisarían la
+       preferida con el rumbo trasero). */
+    g.d1=clamp(g.d1*factor,4.5,30);
+    storePreference('orbit',{on:true,yaw:g.y1,pitch:g.p1,dist:g.d1});
+  }else{
+    orbit.dist=clamp(orbit.dist*factor,4.5,30);
+    storeOrbitPreference();
+  }
 },{passive:false});
 /* Pull-to-refresh / overscroll guard: block the browser gesture on the
    canvas and page, without touching pedal or panel behaviour. */
@@ -343,6 +415,7 @@ addEventListener('keydown',e=>{
   if(!e.repeat&&e.code==='KeyJ'&&typeof startTimeRew==='function'){ startTimeRew(); if(typeof showTimePanel==='function')showTimePanel(); } // grabadora: rebobinar MIENTRAS se mantiene J; al soltar, pausa (keyup)
   if(!e.repeat&&e.code==='KeyK'&&typeof toggleTimePause==='function'){ toggleTimePause(); if(typeof showTimePanel==='function')showTimePanel(); } // grabadora: pausa/play, espejo de P
   if(!e.repeat&&e.code==='KeyH'&&typeof cycleSlowmo==='function'){ cycleSlowmo(); if(typeof showTimePanel==='function')showTimePanel(); } // cámara lenta: cicla 0,50× → 0,25× → 1×, como el botón de la órbita móvil (la T sigue siendo el interruptor on/off)
+  if(!e.repeat&&e.code==='KeyB'&&typeof sfxHorn==='function')sfxHorn(); // bocina elegida por Guille (10-sfx)
   if(!e.repeat&&e.code==='KeyM')setTransMode(transMode==='auto'?'manual':'auto');
   if(!e.repeat&&e.code==='KeyE'&&!noclip.on)shiftUp(); // en noclip, E es «subir»
   if(!e.repeat&&e.code==='KeyQ'&&!noclip.on)shiftDown(); // en noclip, Q es «bajar»

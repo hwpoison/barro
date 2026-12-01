@@ -42,6 +42,27 @@
   #terrainName{font-size:17px;font-weight:700;color:#ffb454}
   #terrainSub{font-size:11px;color:#bdb49e;margin-top:2px}
   #stuckBanner{display:none;position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:12;background:#7a1d12;color:#ffd9c9;font-size:12px;font-weight:700;padding:7px 12px;border-radius:4px;text-align:center;max-width:min(520px,92vw);box-shadow:0 2px 10px rgba(0,0,0,.45)}
+  /* MINI LABEL DE EVENTO DE SONIDO (10-sound-now): arriba al
+     centro — la cabecera dice qué voces continuas / mezcla están
+     sonando y debajo los eventos se apilan como una lista que se
+     refresca: cada disparo nuevo entra arriba, los anteriores
+     bajan atenuándose y el más viejo se desvanece y desaparece.
+     Su × lo oculta; vuelve desde el menú ☰ («Evento de sonido»).
+     En pantallas angostas baja bajo la fila superior para no
+     pisar ni el Menú ni el velocímetro. */
+  #soundNow{position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:12;display:flex;flex-direction:column;padding:5px 6px 5px 10px;font-size:11px;line-height:1.35;color:#e8e2d4;width:max-content;max-width:min(430px,calc(100vw - 390px))}
+  #soundNowHead{display:flex;align-items:center;gap:7px;white-space:nowrap}
+  #soundNowDot{flex:0 0 auto;width:8px;height:8px;border-radius:50%;background:#5a5344}
+  #soundNowDot.on{background:#ffb454;box-shadow:0 0 6px rgba(255,180,84,.8)}
+  #soundNowText{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #soundNowFeed{display:flex;flex-direction:column}
+  #soundNowFeed:empty{display:none}
+  .soundNowItem{margin-top:3px;padding-left:15px;font-size:10.5px;color:#cfc7b2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;animation:soundNowIn .22s ease-out;transition:opacity .45s ease}
+  .soundNowItem.leaving{opacity:0!important}
+  @keyframes soundNowIn{from{opacity:0;transform:translateY(-5px)}to{transform:translateY(0)}}
+  @media (prefers-reduced-motion:reduce){.soundNowItem{animation:none;transition:none}}
+  #soundNowOff{flex:0 0 auto;width:22px;height:22px;min-height:22px;padding:0;display:flex;align-items:center;justify-content:center;background:transparent;color:#bdb49e;border:0;border-radius:4px;font-size:15px;line-height:1;cursor:pointer;font-family:inherit}
+  #soundNowOff:hover,#soundNowOff:active{background:#8a4d16;color:#ffe9c4}
   /* LEFT TELEMETRY */
   #telemetry{position:fixed;left:8px;top:60px;width:252px;padding:10px 12px;z-index:10;font-size:11px;line-height:1.5;max-height:calc(100dvh - 76px);overflow-y:auto;overscroll-behavior:contain}
   #telemetry h2{font-size:11px;margin:0 0 6px;letter-spacing:.12em;color:#ffb454}
@@ -81,6 +102,19 @@
   .situations-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin-top:6px}
   .situations-choice{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px;align-items:center}
   .situations-choice .tog{padding-inline:10px}
+  /* Panel PRUEBA DE IMPACTOS (10-impact): medición del último golpe */
+  #impactReadout{font-size:11px;color:#bdb49e}
+  #impactReadout .impArm{line-height:1.5}
+  #impactReadout .impHead{color:#f3ead2;font-size:12px;margin-bottom:3px}
+  #impactReadout .impNums{line-height:1.55;margin-bottom:6px}
+  #impactReadout .impNums b{color:#f3ead2;font-variant-numeric:tabular-nums}
+  #impactReadout .impRow{display:flex;align-items:center;gap:6px;margin:3px 0}
+  #impactReadout .impRow span{flex:0 0 86px}
+  #impactReadout .impRow i{flex:1;height:7px;background:rgba(232,226,212,.12);border-radius:3px;overflow:hidden}
+  #impactReadout .impRow i b{display:block;height:100%;background:#ffb454;border-radius:3px}
+  #impactReadout .impRow .impPct{flex:0 0 34px;text-align:right;color:#f3ead2;font-variant-numeric:tabular-nums}
+  #impactReadout .impHist{margin-top:6px;font-size:10px;color:#8f8672;line-height:1.5}
+  #panelImpact input[type="range"]{width:100%}
   #panelParts{overflow:hidden;max-height:none}
   .parts-scroll{max-height:var(--parts-scroll-height,54dvh);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding-right:3px}
   #panelParts [data-state]{--part:#94d4a6}
@@ -398,6 +432,7 @@
     #gearLine{font-size:10px}#gearLine b{font-size:12px}
     #terrainBox{top:126px;width:132px;padding:7px 9px}#terrainName{font-size:14px}#terrainSub{font-size:10px}
     #stuckBanner{top:196px;bottom:auto;font-size:11px;padding:6px 9px}
+    #soundNow{top:58px;max-width:calc(100vw - 16px);font-size:10.5px}
     #perfBox{font-size:10px;padding:5px 7px;max-width:calc(100vw - 16px)}
   }
   #errBox{position:fixed;inset:auto 8px 8px 8px;z-index:50;display:none;background:#7a1d12;color:#fff;padding:10px 12px;border-radius:6px;font-size:12px;white-space:pre-wrap}
@@ -419,6 +454,7 @@
   body.landscape #menuDrop{top:48px;left:6px;min-width:210px;max-height:calc(100dvh - 54px)}
   body.landscape #menuDrop button{padding:7px 9px;font-size:12.5px}
   body.landscape #gauge{top:6px;right:6px;width:138px;max-width:138px;padding:6px 9px}
+  body.landscape #soundNow{top:48px;max-width:min(430px,calc(100vw - 300px))}
   body.landscape #speed{font-size:21px}
   body.landscape #rpmBar{margin:4px 0 2px}
   body.landscape #gaugeShift button{min-height:22px}
@@ -466,6 +502,7 @@
      es el botón de noclip (#tNoclip, ámbar por su clase .on) para
      poder salir, el joystick de vuelo y los errores (#errBox). */
   body.noclip-on #btnMenu,body.noclip-on #tFullscreen,body.noclip-on #tResetRepair,body.noclip-on #menuDrop,
+  body.noclip-on #soundNow,
   body.noclip-on #gauge,body.noclip-on #terrainBox,body.noclip-on #telemetry,
   body.noclip-on .catPanel,body.noclip-on #help,body.noclip-on #perfBox,
   body.noclip-on #touch,body.noclip-on #touchQuick,body.noclip-on #stuckBanner{display:none!important}

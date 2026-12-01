@@ -272,7 +272,7 @@ function damageAt(local,dirLocal,speed,mat,otherMass,contactEnergy,body){
      (la sartén / el golpe de metal) en el medio del golpe de
      piedra, el sonido a tubo de metal que reportó el usuario. */
   if(mat==='wood'&&!otherMass)playWoodContact(speed,m);
-  else if(mat!=='rock'&&mat!=='wood')playImpactSound(speed,energy);
+  else if(mat!=='rock'&&mat!=='wood')playImpactSound(speed,energy,0,mat);
   mechanicalHit(local,Math.sqrt(2*energy*impactShare(zone,modulus)/m),dirLocal,mat);
   const w=_dmgP.copy(local).applyQuaternion(car.quat).add(car.pos);
   if(mat)addScratch(w,car.vel,speed,mat);

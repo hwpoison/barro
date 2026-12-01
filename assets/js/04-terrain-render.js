@@ -541,12 +541,15 @@ function updateTerrainDistance(force=false){
    the first renders, checkTerrainProgram() (called from the main
    loop, 14-main) inspects the terrain program's diagnostics; on
    failure every block falls back to this plain vertex-coloured
-   material — the pre-photo look — so the ground ALWAYS renders. */
+   material — the pre-photo look — so the ground ALWAYS renders.
+   Desde v119 la red cubre también el programa Lambert que usa
+   Bajo (lowTerrainMaterial): antes no tenía respaldo y un fallo
+   suyo dejaba el terreno invisible en ese preset. */
 const terrFallbackMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.96,metalness:0});
 const lowTerrainMaterial=new THREE.MeshLambertMaterial({vertexColors:true});
-let terrainShaderFailed=false;
+let terrainShaderFailed=false, lowTerrainFailed=false;
 function terrainRenderMaterial(){
-  return gfxPreset==='bajo'?lowTerrainMaterial:terrainShaderFailed?terrFallbackMat:terrMat;
+  return gfxPreset==='bajo'?(lowTerrainFailed?terrFallbackMat:lowTerrainMaterial):terrainShaderFailed?terrFallbackMat:terrMat;
 }
 function applyTerrainQuality(){
   const material=terrainRenderMaterial();
@@ -554,19 +557,33 @@ function applyTerrainQuality(){
   for(const b of blocks)if(b.m)b.m.material=material;
   for(const t of liveRutTiles)t.mesh.material=material;
 }
-let terrProgramVerdict=false;
+let terrProgramVerdict=false, lambertProgramVerdict=false;
 function checkTerrainProgram(){
-  if(terrProgramVerdict)return;
+  if(terrProgramVerdict&&lambertProgramVerdict)return;
   const progs=(renderer.info&&renderer.info.programs)||[];
   for(const p of progs){
-    if(!p||String(p.cacheKey).indexOf('terrain-gnd')<0)continue;
-    terrProgramVerdict=true;
-    if(p.diagnostics&&p.diagnostics.runnable===false){
-      console.warn('Terreno: el programa GLSL no compiló en este GPU; se usa el material plano de respaldo. Detalle:',p.diagnostics.programLog||p.diagnostics.fragmentShader&&p.diagnostics.fragmentShader.log||'');
-      rutSelectionDirty=true;
-      terrainShaderFailed=true;applyTerrainQuality();
+    if(!p)continue;
+    const key=String(p.cacheKey||'');
+    if(!terrProgramVerdict&&key.indexOf('terrain-gnd')>=0){
+      terrProgramVerdict=true;
+      if(p.diagnostics&&p.diagnostics.runnable===false){
+        console.warn('Terreno: el programa GLSL no compiló en este GPU; se usa el material plano de respaldo. Detalle:',p.diagnostics.programLog||p.diagnostics.fragmentShader&&p.diagnostics.fragmentShader.log||'');
+        rutSelectionDirty=true;
+        terrainShaderFailed=true;applyTerrainQuality();
+      }
     }
-    return;
+    /* Red de seguridad de Bajo (v119): el terreno en Bajo usa el
+       material Lambert, que antes no tenía respaldo — si su programa
+       falla una vez en la GPU (hipótesis del mapa ausente del
+       2026-11-29), el terreno queda invisible. Al fallar, se usa el
+       mismo material plano de respaldo que para el texturizado. */
+    if(!lambertProgramVerdict&&key.indexOf('lambert')===0){
+      lambertProgramVerdict=true;
+      if(p.diagnostics&&p.diagnostics.runnable===false){
+        console.warn('Terreno (Bajo): el programa Lambert no compiló en este GPU; se usa el material plano de respaldo. Detalle:',p.diagnostics.programLog||p.diagnostics.fragmentShader&&p.diagnostics.fragmentShader.log||'');
+        lowTerrainFailed=true;applyTerrainQuality();
+      }
+    }
   }
 }
 /* Run fn on every block copy of a cell (cells on a border belong to several) */

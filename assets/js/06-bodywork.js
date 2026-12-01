@@ -673,6 +673,7 @@ function scrape(src,local,dirLocal,slide,mat,sharp,force){
   const press=clamp(force/2500,0,1), bite=hard*sharp*(0.35+0.65*press)*clamp(0.35+slide/4,0,1);
   if(bite<0.07)return;
   const hit=nearestPanel(local,0.35); if(!hit)return;
+  if(typeof sfxScrape==='function')sfxScrape(slide,force); // raspado de metal elegido (10-sfx), con su propio enfriamiento
   const p=toUndented(hit.p), nrm=hit.n, depth=clamp(bite*1.25,0.15,1);
   // semiancho de la banda según el filo: pared lisa = banda ancha, punta de roca = surco fino
   const edge=clamp((sharp-0.15)/0.85,0,1), width=lerp(0.055,0.007,Math.pow(edge,0.7))*(0.7+0.5*press)*(0.8+0.4*depth);

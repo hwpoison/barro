@@ -81,6 +81,7 @@ function restoreGamePreferences(){
   if(Number.isFinite(time?.scale))slowMo.scale=clamp(time.scale,.05,1);
   slowMo.active=time?.active===true;
   setAudioMuted(preferences.muted===true);
+  if(typeof soundNowSetEnabled==='function'&&typeof preferences.soundNow==='boolean')soundNowSetEnabled(preferences.soundNow,false);
 
   const graphics=Object.hasOwn(GFX_PRESETS,preferences.graphics)?preferences.graphics:compactRender?'medio':'alto';
   applyGfxPreset(graphics);
